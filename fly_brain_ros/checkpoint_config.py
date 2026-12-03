@@ -140,7 +140,7 @@ def validate_checkpoint_file(filepath: str) -> Tuple[bool, str, Dict[str, Any]]:
         "schema_version": manifest.get("schema_version", "unknown"),
         "sha256": manifest.get("sha256", "none"),
         "session_id": manifest.get("session_id", "none"),
-        "timestamp": manifest.get("timestamp", 0),
-        "neuron_count": manifest.get("neuron_count", 138639),
+        "timestamp": manifest.get("created_at", manifest.get("timestamp", 0)),
+        "neuron_count": manifest.get("total_neurons", manifest.get("neuron_count", 138639)),
     }
     return is_valid, msg, summary

@@ -27,6 +27,11 @@ class VisualLoomingCircuit:
         self.lc4_left_rate = 0.0
         self.lc4_right_rate = 0.0
 
+    def reset(self):
+        """Reset cached LC4 looming rates."""
+        self.lc4_left_rate = 0.0
+        self.lc4_right_rate = 0.0
+
     def step(self, vision_obs: Dict[str, np.ndarray], omega: float = 0.0) -> Dict[str, float]:
         """Compute LC4 looming response and steering bias with corollary discharge.
         

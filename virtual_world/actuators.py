@@ -67,8 +67,12 @@ class MotorActuator:
         p9_r = descending_spikes.get("DNp09_right", descending_spikes.get("DNp09", 0.0))
         p9_total = p9_l + p9_r
 
-        # Gain factor: 50 Hz total brings speed towards v_max
-        target_v = self.v_base + (self.v_max - self.v_base) * (p9_total / (p9_total + 30.0))
+        # Gain factor: when descending drive is silent, target speed is 0.0 (true halt);
+        # active descending spikes recruit walking smoothly between v_base and v_max.
+        if p9_total <= 0.0:
+            target_v = 0.0
+        else:
+            target_v = self.v_base + (self.v_max - self.v_base) * (p9_total / (p9_total + 30.0))
         target_v = float(np.clip(target_v, 0.0, self.v_max))
 
         # 2. Steering velocity decoding
@@ -85,8 +89,9 @@ class MotorActuator:
         self.per_extended = per_rate > 10.0
 
         # 4. Neuromuscular low-pass filter (LTI dynamics)
-        alpha_v = dt / (self.tau_v + dt)
-        alpha_w = dt / (self.tau_omega + dt)
+        dt_safe = max(1e-4, float(dt))
+        alpha_v = dt_safe / (self.tau_v + dt_safe)
+        alpha_w = dt_safe / (self.tau_omega + dt_safe)
 
         self.current_v += alpha_v * (target_v - self.current_v)
         self.current_omega += alpha_w * (target_omega - self.current_omega)

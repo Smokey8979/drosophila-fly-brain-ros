@@ -7,14 +7,14 @@ fly_brain_node:
     cache_dir: ""
     checkpoint_file: ""          # Leave empty to automatically resolve canonical checkpoint path
     dt_ms: 0.1
-    steps_per_cycle: 10          # 10 steps x 0.1ms = 1.0ms simulated brain time per control cycle
+    steps_per_cycle: 20          # 20 steps x 0.1ms = 2.0ms (> 1.8ms synaptic delay -> full hop/cycle)
     device: "cpu"
 
     # Sensory encoding parameters
     safe_distance: 1.2           # meters (distance at which looming aversion initiates)
     critical_distance: 0.35      # meters (distance triggering maximum evasion rate)
     max_loom_rate: 200.0         # Hz (maximum Poisson rate injected into LC4 visual threat neurons)
-    nominal_forward_rate: 500.0  # Hz (nominal baseline drive to P9 forward walking neurons)
+    nominal_forward_rate: 250.0  # Hz (nominal baseline drive to P9 forward walking neurons)
 
     # Motor decoding parameters
     linear_gain_kv: 0.02         # m/s per Hz of P9 descending activity

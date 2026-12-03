@@ -14,14 +14,18 @@ differential/skid-steer ground robot in ROS 2 / Gazebo:
 """
 
 import json
+import logging
 import math
 import os
 import queue
 import sys
 import threading
+import time as _wall_time
 from typing import Dict, Any, List, Optional, Tuple
 from pathlib import Path
 from time import perf_counter as time
+
+_logger = logging.getLogger("fly_brain_node")
 
 # Try importing genuine rclpy; provide lightweight compatibility fallback if not installed
 try:
@@ -30,7 +34,7 @@ try:
     from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
     from sensor_msgs.msg import LaserScan
     from geometry_msgs.msg import Twist
-    from std_msgs.msg import String
+    from std_msgs.msg import Bool, String
     HAVE_RCLPY = True
 except ImportError:
     HAVE_RCLPY = False
@@ -121,6 +125,10 @@ except ImportError:
         def __init__(self):
             self.data = ""
 
+    class Bool:
+        def __init__(self):
+            self.data = False
+
 import collections
 import hashlib
 import shutil
@@ -136,7 +144,19 @@ from fly_brain_ros.motor_decoder import MotorDecoder
 from fly_brain_ros.safety_supervisor import SafetySupervisor
 from fly_brain_ros.learning_subsystem import ConnectomeLearner, EpisodicMemory
 from fly_brain_ros.internal_state import InternalStateManager
-from fly_brain_ros.neuron_metadata import get_neuron_info, query_neuron_connections, BIOLOGICAL_METADATA
+from fly_brain_ros.neuron_metadata import (
+    BIOLOGICAL_METADATA,
+    BITTER_GRNS_ALL,
+    JO_MECHANOSENSORY_ALL,
+    LC4_ALL_LEFT,
+    LC4_ALL_RIGHT,
+    OR56A_AVERSIVE,
+    P9_LEFT,
+    P9_RIGHT,
+    SUGAR_GRNS_ALL,
+    get_neuron_info,
+    query_neuron_connections,
+)
 from fly_brain_ros.checkpoint_config import (
     get_canonical_checkpoint_path,
     validate_checkpoint_file,
@@ -238,10 +258,12 @@ class FlyBrainControllerPipeline:
         )
 
         # Threading & Asynchronous queues
+        self._state_lock = threading.RLock()
         self.input_queue = queue.Queue(maxsize=2)
         self.output_queue = queue.Queue(maxsize=2)
         self.worker_thread = None
         self.running = False
+        self.control_mode = "NEURAL"
 
         self.last_cmd = {'linear_x': 0.0, 'angular_z': 0.0, 'v_left_wheels': 0.0, 'v_right_wheels': 0.0}
         self.last_status = "INITIALIZING"
@@ -249,7 +271,7 @@ class FlyBrainControllerPipeline:
 
         # Smooth isolated neural motor spikes between worker updates.
         self.command_smoothing_alpha = 0.25
-        # Exponentially decaying motor-event trace for command decoding.
+        # Exponentially decaying motor-event trace calibrated to simulated brain time.
         self.motor_trace_tau_sec = 0.4
         self.motor_spike_trace = {
             nid: 0.0 for nid in self.decoder.monitored_ids
@@ -257,23 +279,42 @@ class FlyBrainControllerPipeline:
         self.last_motor_trace_time = time()
         self.filtered_vx = 0.0
         self.filtered_wz = 0.0
+        self.last_raw_vx = 0.0
+        self.last_raw_wz = 0.0
 
         # Learning & Episodic Memory Subsystem
         self.learner = ConnectomeLearner()
         # Simulated Internal State & Self-Monitoring Manager
         self.internal_state = InternalStateManager(dt=0.10, safe_distance=safe_dist)
         # Bounded Time-Correlated Sensory-to-Motor Timeline
-        self.timeline = collections.deque(maxlen=40)
+        self.timeline = collections.deque(maxlen=120)
         self.last_modulated_vx = 0.0
         self.last_modulated_wz = 0.0
         self.default_checkpoint_path = get_canonical_checkpoint_path()
         self.is_asleep = False
         self.lifecycle_state = "AWAKE"
 
+    def set_control_mode(self, mode_str: str):
+        with self._state_lock:
+            self.control_mode = str(mode_str).strip().upper()
 
-    def start(self):
-        """Initializes the connectome and starts the persistent brain worker thread."""
-        init_time = self.engine.initialize(exc_flywire_ids=self.encoder.encode_distances(1.0, 1.0).keys())
+    def start(self, enable_arousal: bool = True):
+        """Initializes the 138k connectome with full multimodal excitation and starts the worker."""
+        exc_ids = (
+            list(LC4_ALL_LEFT)
+            + list(LC4_ALL_RIGHT)
+            + [P9_LEFT, P9_RIGHT]
+            + list(JO_MECHANOSENSORY_ALL)
+            + list(SUGAR_GRNS_ALL)
+            + list(BITTER_GRNS_ALL)
+            + list(OR56A_AVERSIVE)
+        )
+        init_time = self.engine.initialize(
+            exc_flywire_ids=exc_ids,
+            enable_arousal=enable_arousal,
+            arousal_pool_size=3000,
+            arousal_rate_hz=42.0,
+        )
         self.safety.set_ready(True)
         self.running = True
         self.worker_thread = threading.Thread(target=self._worker_loop, daemon=True)
@@ -292,10 +333,23 @@ class FlyBrainControllerPipeline:
         return self.running and (self.worker_thread is not None) and self.worker_thread.is_alive()
 
     def handle_sensor_ranges(self, d_left, d_right, d_front=None):
-        """Accepts sensor updates and pushes encoded rates into the brain queue."""
+        """Accepts sensor updates and pushes multimodal encoded rates into the brain queue."""
         self.safety.notify_sensor_heartbeat()
-        self.last_sector_distances = (d_left, d_right, d_front if d_front is not None else min(d_left, d_right))
-        rates_dict = self.encoder.encode_distances(d_left, d_right, d_front)
+        eff_front = float(d_front if d_front is not None else min(d_left, d_right))
+        with self._state_lock:
+            self.last_sector_distances = (float(d_left), float(d_right), eff_front)
+            vx = self.filtered_vx
+            wz = self.filtered_wz
+
+        reward_pulse = getattr(self.learner, "last_reward_pulse", 0.0)
+        rates_dict = self.encoder.encode_multimodal(
+            float(d_left),
+            float(d_right),
+            eff_front,
+            linear_vel=vx,
+            angular_vel=wz,
+            reward_pulse=reward_pulse,
+        )
 
         # Non-blocking replace of latest sensory rate
         try:
@@ -308,48 +362,59 @@ class FlyBrainControllerPipeline:
                 rates_dict,
                 float(d_left),
                 float(d_right),
-                float(d_front if d_front is not None else min(d_left, d_right)),
+                eff_front,
             ))
         except queue.Full:
             pass
 
     def get_latest_command(self):
         """Retrieves latest safe motor command."""
-        try:
-            while not self.output_queue.empty():
-                self.last_cmd, self.last_status = self.output_queue.get_nowait()
-        except queue.Empty:
-            pass
-
-        return self.last_cmd, self.last_status
+        with self._state_lock:
+            try:
+                while not self.output_queue.empty():
+                    self.last_cmd, self.last_status = self.output_queue.get_nowait()
+            except queue.Empty:
+                pass
+            return dict(self.last_cmd), self.last_status
 
     def get_telemetry_snapshot(self):
-        """Compiles real-time telemetry from the 138k connectome pipeline."""
+        """Compiles thread-safe real-time telemetry from the 138k connectome pipeline."""
         cmd, status = self.get_latest_command()
-        active_subnetwork = self.engine.get_active_subnetwork_summary(max_active=20) if self.engine else {}
+        active_subnetwork = self.engine.get_active_subnetwork_summary(max_active=120) if self.engine else {}
         consolidation_report = self.learner.episodic_memory.consolidate()
+        learn_dict = self.learner.to_dict()
+        with self._state_lock:
+            d_l, d_r, d_f = self.last_sector_distances
+            raw_vx = self.last_raw_vx
+            raw_wz = self.last_raw_wz
+            mod_vx = self.last_modulated_vx
+            mod_wz = self.last_modulated_wz
+            filt_vx = self.filtered_vx
+            filt_wz = self.filtered_wz
+            tl_slice = list(self.timeline)[-60:]
+
         return {
             'status': status,
             'linear_x': cmd.get('linear_x', 0.0),
             'angular_z': cmd.get('angular_z', 0.0),
             'v_left_wheels': cmd.get('v_left_wheels', 0.0),
             'v_right_wheels': cmd.get('v_right_wheels', 0.0),
-            'raw_linear_x': getattr(self, 'last_raw_vx', 0.0),
-            'raw_angular_z': getattr(self, 'last_raw_wz', 0.0),
-            'modulated_linear_x': getattr(self, 'last_modulated_vx', 0.0),
-            'modulated_angular_z': getattr(self, 'last_modulated_wz', 0.0),
-            'filtered_linear_x': self.filtered_vx,
-            'filtered_angular_z': self.filtered_wz,
+            'raw_linear_x': raw_vx,
+            'raw_angular_z': raw_wz,
+            'modulated_linear_x': mod_vx,
+            'modulated_angular_z': mod_wz,
+            'filtered_linear_x': filt_vx,
+            'filtered_angular_z': filt_wz,
             'avoidance_direction': getattr(self.safety, 'avoidance_direction', 0),
             'clear_consecutive_cycles': getattr(self.safety, 'clear_consecutive_cycles', 0),
             'sector_distances': {
-                'left': round(self.last_sector_distances[0], 2),
-                'right': round(self.last_sector_distances[1], 2),
-                'front': round(self.last_sector_distances[2], 2),
-                'min': round(min(self.last_sector_distances), 2),
+                'left': round(d_l, 2),
+                'right': round(d_r, 2),
+                'front': round(d_f, 2),
+                'min': round(min(d_l, d_r, d_f), 2),
             },
             'motor_rates': cmd.get('motor_rates', {}),
-            'network_activity': getattr(self.engine, 'last_step_stats', {}),
+            'network_activity': dict(getattr(self.engine, 'last_step_stats', {})),
             'step_duration_sec': cmd.get('step_duration_sec', 0.0),
             'simulated_step_sec': cmd.get('simulated_step_sec', 0.0),
             'is_healthy': self.is_healthy(),
@@ -357,11 +422,11 @@ class FlyBrainControllerPipeline:
             'lifecycle_state': getattr(self, 'lifecycle_state', 'AWAKE'),
             'total_neurons': self.engine.num_neurons if self.engine else 138639,
             'internal_state': self.internal_state.get_state_dict(),
-            'learning': self.learner.to_dict(),
-            'episodic_memory_recent': self.learner.episodic_memory.episodes[-10:],
+            'learning': learn_dict,
+            'episodic_memory_recent': learn_dict.get('episodes', [])[-10:],
             'consolidation': consolidation_report,
             'subnetwork': active_subnetwork,
-            'timeline': list(self.timeline)[-20:],
+            'timeline': tl_slice,
         }
 
     def create_checkpoint(self, filepath: Optional[str] = None, session_id: Optional[str] = None) -> Dict[str, Any]:
@@ -376,11 +441,12 @@ class FlyBrainControllerPipeline:
         tmp_path = save_path + f".tmp.{os.getpid()}_{int(time() * 1000)}"
         bak_path = save_path + ".bak"
 
+        wall_now = _wall_time.time()
         payload = {
             "manifest": {
                 "schema_version": "2.0.0",
-                "created_at": time(),
-                "session_id": session_id or f"session_{int(time())}",
+                "created_at": wall_now,
+                "session_id": session_id or f"session_{int(wall_now)}",
                 "brain_model": "Drosophila_138k_LIF_v783",
                 "total_neurons": self.engine.num_neurons if self.engine else 138639,
             },
@@ -392,7 +458,7 @@ class FlyBrainControllerPipeline:
                 "status": self.last_status,
                 "is_asleep": getattr(self, 'is_asleep', False),
                 "lifecycle_state": getattr(self, 'lifecycle_state', 'AWAKE'),
-                "timestamp": time(),
+                "timestamp": wall_now,
                 "last_sector_distances": list(self.last_sector_distances),
             }
         }
@@ -422,8 +488,8 @@ class FlyBrainControllerPipeline:
         if os.path.exists(save_path):
             try:
                 shutil.copy2(save_path, bak_path)
-            except Exception:
-                pass
+            except Exception as exc:
+                _logger.warning("Failed to create checkpoint backup %s: %s", bak_path, exc)
 
         # Atomic replacement of target
         os.replace(tmp_path, save_path)
@@ -486,7 +552,8 @@ class FlyBrainControllerPipeline:
                     except Exception: break
 
                 return True
-            except Exception:
+            except Exception as exc:
+                _logger.warning("Failed to restore checkpoint %s: %s", target, exc)
                 continue
 
         return False
@@ -559,29 +626,18 @@ class FlyBrainControllerPipeline:
             step_duration = time() - t_step_start
             self.safety.notify_brain_heartbeat()
 
-            # 3. Read accumulated counts for the monitored motor neurons.
+            # 3. Read accumulated counts for monitored descending motor neurons.
             motor_spike_counts = {}
             for nid in self.decoder.monitored_ids:
                 idx = self.engine.flyid2i.get(nid)
                 if idx is not None:
                     motor_spike_counts[nid] = float(spikes[idx])
 
-            # 4. Decode a real-time trace of motor spike events.
-            # This is a control-rate estimate, not a biological firing-rate
-            # measurement. Preserve simulated time separately for diagnostics.
-            simulated_window_sec = (
-                self.steps_per_cycle * self.engine.dt_ms
-            ) / 1000.0
-
-            trace_now = time()
-            trace_elapsed = max(
-                trace_now - self.last_motor_trace_time, 1e-3
-            )
-            self.last_motor_trace_time = trace_now
-
-            trace_decay = math.exp(
-                -trace_elapsed / self.motor_trace_tau_sec
-            )
+            # 4. Decode motor spike trace on simulated biological timescale
+            simulated_window_sec = max(1e-4, (self.steps_per_cycle * self.engine.dt_ms) / 1000.0)
+            sim_trace_tau_sec = max(0.01, 4.0 * simulated_window_sec)
+            trace_decay = math.exp(-simulated_window_sec / sim_trace_tau_sec)
+            wall_now = _wall_time.time()
 
             for nid in self.decoder.monitored_ids:
                 self.motor_spike_trace[nid] = (
@@ -591,104 +647,106 @@ class FlyBrainControllerPipeline:
 
             decoded = self.decoder.decode_spikes(
                 self.motor_spike_trace,
-                window_sec=self.motor_trace_tau_sec,
+                window_sec=sim_trace_tau_sec,
             )
-            self.last_raw_vx = float(decoded['linear_x'])
-            self.last_raw_wz = float(decoded['angular_z'])
+            raw_vx = float(decoded['linear_x'])
+            raw_wz = float(decoded['angular_z'])
 
-            # 5. Apply learned policy modulation (clutter speed & directional torque)
+            # 5. Apply learned policy modulation & safety validation (unless TELEOP owns safety gate)
             mod_vx, mod_wz = self.learner.modulate_command(
-                self.last_raw_vx,
-                self.last_raw_wz,
+                raw_vx,
+                raw_wz,
                 d_front=current_front_dist,
                 d_left=current_left_dist,
                 d_right=current_right_dist,
             )
-            self.last_modulated_vx = mod_vx
-            self.last_modulated_wz = mod_wz
 
-            alpha = self.command_smoothing_alpha
-            self.filtered_vx += alpha * (mod_vx - self.filtered_vx)
-            self.filtered_wz += alpha * (mod_wz - self.filtered_wz)
+            with self._state_lock:
+                self.last_raw_vx = raw_vx
+                self.last_raw_wz = raw_wz
+                self.last_modulated_vx = mod_vx
+                self.last_modulated_wz = mod_wz
+                alpha = self.command_smoothing_alpha
+                self.filtered_vx += alpha * (mod_vx - self.filtered_vx)
+                self.filtered_wz += alpha * (mod_wz - self.filtered_wz)
+                filt_vx = self.filtered_vx
+                filt_wz = self.filtered_wz
+                is_teleop = (self.control_mode == "TELEOP")
 
-            learned_steer_start = self.learner.get_effective_steer_threshold(self.safety.obstacle_steer_start_dist)
-            safe_vx, safe_wz, status = self.safety.filter_command(
-                self.filtered_vx,
-                self.filtered_wz,
-                min_obstacle_dist=current_min_dist,
-                left_obstacle_dist=current_left_dist,
-                right_obstacle_dist=current_right_dist,
-                front_obstacle_dist=current_front_dist,
-                steer_start_override=learned_steer_start,
-            )
+            if is_teleop:
+                safe_vx, safe_wz = filt_vx, filt_wz
+                status = self.last_status if self.last_status else "NOMINAL"
+            else:
+                learned_steer_start = self.learner.get_effective_steer_threshold(self.safety.obstacle_steer_start_dist)
+                safe_vx, safe_wz, status = self.safety.filter_command(
+                    filt_vx,
+                    filt_wz,
+                    min_obstacle_dist=current_min_dist,
+                    left_obstacle_dist=current_left_dist,
+                    right_obstacle_dist=current_right_dist,
+                    front_obstacle_dist=current_front_dist,
+                    steer_start_override=learned_steer_start,
+                )
 
-            # Update learning subsystem and internal state
+            # Update learning subsystem and whole-brain internal affect state
             active_dir = getattr(self.safety, 'avoidance_direction', 0)
-            learn_out = self.learner.step(
+            self.learner.step(
                 current_front_dist, current_left_dist, current_right_dist,
                 status, active_dir
             )
 
-            tot_spikes = sum(motor_spike_counts.values())
+            whole_brain_active = int(self.engine.last_step_stats.get(
+                "cycle_unique_active_neurons", int(sum(motor_spike_counts.values()))
+            ))
             affect_out = self.internal_state.step(
                 current_front_dist, current_left_dist, current_right_dist,
-                int(tot_spikes), status, self.learner.episodic_memory
+                whole_brain_active, status, self.learner.episodic_memory
             )
 
             # Append to time-correlated sensory-brain-motor timeline
-            self.timeline.append({
-                "t": round(trace_now, 3),
-                "d_f": round(current_front_dist, 2),
-                "d_l": round(current_left_dist, 2),
-                "d_r": round(current_right_dist, 2),
-                "raw_v": round(self.last_raw_vx, 3),
-                "raw_w": round(self.last_raw_wz, 3),
-                "mod_v": round(mod_vx, 3),
-                "mod_w": round(mod_wz, 3),
-                "safe_v": round(safe_vx, 3),
-                "safe_w": round(safe_wz, 3),
-                "status": status,
-                "dir": active_dir,
-                "surprise": affect_out["sensory_surprise"],
-                "vigilance": affect_out["environmental_vigilance"],
-                "valence": affect_out["valence_affect"],
-            })
+            lc4_rate = max(
+                float(current_rates.get(LC4_ALL_LEFT[0], 0.0)),
+                float(current_rates.get(LC4_ALL_RIGHT[0], 0.0)),
+            ) if current_rates else 0.0
 
-            # Only clear filtered commands and motor traces on critical hardware faults or emergency stops.
-            # During normal safety slowdown and avoidance maneuvers, maintain continuity.
-            if status in ("FAULT_STALE_SENSOR", "FAULT_BRAIN_TIMEOUT", "EMERGENCY_STOP", "FAULT_INVALID_VALUES"):
-                self.filtered_vx = 0.0
-                self.filtered_wz = 0.0
-                for nid in self.motor_spike_trace:
-                    self.motor_spike_trace[nid] = 0.0
-            elif status in ("SAFETY_OVERRIDE_OBSTACLE", "SAFETY_BLOCKED"):
-                self.filtered_vx = 0.0
-                self.filtered_wz = 0.0
+            with self._state_lock:
+                self.timeline.append({
+                    "t": round(wall_now, 3),
+                    "d_f": round(current_front_dist, 2),
+                    "d_l": round(current_left_dist, 2),
+                    "d_r": round(current_right_dist, 2),
+                    "lc4_rate": round(lc4_rate, 1),
+                    "active_neurons": whole_brain_active,
+                    "raw_v": round(raw_vx, 3),
+                    "raw_w": round(raw_wz, 3),
+                    "mod_v": round(mod_vx, 3),
+                    "mod_w": round(mod_wz, 3),
+                    "safe_v": round(safe_vx, 3),
+                    "safe_w": round(safe_wz, 3),
+                    "status": status,
+                    "dir": active_dir,
+                    "surprise": affect_out["sensory_surprise"],
+                    "vigilance": affect_out["environmental_vigilance"],
+                    "valence": affect_out["valence_affect"],
+                })
 
-            # TEMPORARY DIAGNOSTICS: remove after identifying the fault.
+                if status in ("FAULT_STALE_SENSOR", "FAULT_BRAIN_TIMEOUT", "EMERGENCY_STOP", "FAULT_INVALID_VALUES"):
+                    self.filtered_vx = 0.0
+                    self.filtered_wz = 0.0
+                    for nid in self.motor_spike_trace:
+                        self.motor_spike_trace[nid] = 0.0
+                elif status in ("SAFETY_OVERRIDE_OBSTACLE", "SAFETY_BLOCKED"):
+                    self.filtered_vx = 0.0
+                    self.filtered_wz = 0.0
+
             if not hasattr(self, "_debug_cycles"):
                 self._debug_cycles = 0
             self._debug_cycles += 1
-
-            if self._debug_cycles % 10 == 0:
-                print(
-                    "[FLY_BRAIN_DEBUG] "
-                    f"cycle={self._debug_cycles} "
-                    f"step_duration={step_duration:.4f}s "
-                    f"simulated_step={simulated_window_sec:.6f}s "
-                    f"network_activity={self.engine.last_step_stats} "
-                    f"obstacle_distances=(L={current_left_dist:.3f}, R={current_right_dist:.3f}, F={current_front_dist:.3f})m "
-                    f"min_obstacle_dist={current_min_dist:.3f}m "
-                    f"motor_spikes={motor_spike_counts} "
-                    f"motor_rates={decoded['rates']} "
-                    f"raw_vx={decoded['linear_x']:.5f} "
-                    f"raw_wz={decoded['angular_z']:.5f} "
-                    f"filtered_vx={self.filtered_vx:.5f} "
-                    f"filtered_wz={self.filtered_wz:.5f} "
-                    f"safe_vx={safe_vx:.5f} "
-                    f"safe_wz={safe_wz:.5f} "
-                    f"safety_status={status}",
-                    flush=True,
+            if os.environ.get("FLY_BRAIN_DEBUG") == "1" and self._debug_cycles % 10 == 0:
+                _logger.debug(
+                    "cycle=%d step=%.4fs active=%d d_f=%.2fm safe_vx=%.3f safe_wz=%.3f status=%s",
+                    self._debug_cycles, step_duration, whole_brain_active,
+                    current_front_dist, safe_vx, safe_wz, status,
                 )
 
             # 6. Distribute to 4-wheel left and right pairs
@@ -947,15 +1005,29 @@ class FlyBrainNode(Node):
             10
         )
 
+        # Hardware / Dashboard Emergency Stop Subscription
+        self.estop_sub = self.create_subscription(
+            Bool,
+            '/emergency_stop',
+            self.emergency_stop_callback,
+            10
+        )
+
         # Control cycle timer
         timer_period = 1.0 / self.rate_hz
         self.control_timer = self.create_timer(timer_period, self.control_cycle)
 
         self.get_logger().info(
             f"FlyBrainNode started at {self.rate_hz} Hz. "
-            f"Subscribed to {self.scan_topic}, /fly_brain/teleop_cmd, /fly_brain/control_mode. "
+            f"Subscribed to {self.scan_topic}, /fly_brain/teleop_cmd, /fly_brain/control_mode, /emergency_stop. "
             f"Authoritative publisher to {self.cmd_vel_topic} and /fly_brain/telemetry."
         )
+
+    def emergency_stop_callback(self, msg: Bool):
+        """Latches or releases SafetySupervisor emergency stop."""
+        active = bool(getattr(msg, 'data', False))
+        self.pipeline.safety.trigger_emergency_stop(active)
+        self.get_logger().warn(f"Emergency stop state updated via /emergency_stop: latched={active}")
 
     def teleop_cmd_callback(self, msg: Twist):
         """Receives non-authoritative teleoperation inputs for safety supervisor validation."""
@@ -970,7 +1042,7 @@ class FlyBrainNode(Node):
             if self.control_mode != "TELEOP":
                 self.get_logger().info("Control source switched to TELEOP (Dashboard Teacher Override with Safety).")
                 self.control_mode = "TELEOP"
-                # Match filtered velocity to avoid any motion discontinuity
+                self.pipeline.set_control_mode("TELEOP")
                 self.teleop_filtered_vx = self.pipeline.filtered_vx
                 self.teleop_filtered_wz = self.pipeline.filtered_wz
                 self.teleop_raw_vx = 0.0
@@ -980,6 +1052,7 @@ class FlyBrainNode(Node):
             if self.control_mode != "NEURAL":
                 self.get_logger().info("Control source switched to NEURAL (Autonomous Fly Brain Connectome).")
                 self.control_mode = "NEURAL"
+                self.pipeline.set_control_mode("NEURAL")
                 self.teleop_raw_vx = 0.0
                 self.teleop_raw_wz = 0.0
                 self.teleop_filtered_vx = 0.0
@@ -1073,7 +1146,7 @@ class FlyBrainNode(Node):
         self.neuron_details_pub.publish(resp)
 
     def scan_callback(self, msg: LaserScan):
-        """Processes real LaserScan measurements into sector distances for the brain."""
+        """Processes real LaserScan measurements into forward-hemisphere sector distances."""
         self.last_scan_received_time = time()
         self.scan_received_count += 1
 
@@ -1082,49 +1155,13 @@ class FlyBrainNode(Node):
             self.pipeline.handle_sensor_ranges(0.0, 0.0, 0.0)
             return
 
-        angle_min = msg.angle_min
-        angle_inc = msg.angle_increment
-        r_min = getattr(msg, 'range_min', 0.10)
-        r_max = getattr(msg, 'range_max', 15.0)
-
-        left_ranges = []
-        right_ranges = []
-        front_ranges = []
-        valid_count = 0
-
-        for i, r in enumerate(ranges):
-            # Guard against NaN, infinite, or negative values
-            if math.isnan(r) or math.isinf(r) or r < 0.0:
-                continue
-
-            # Readings inside dead-zone indicate critical contact threat
-            eff_r = max(0.01, r) if r < r_min else min(float(r), r_max)
-            valid_count += 1
-
-            angle = angle_min + i * angle_inc
-
-            # Front sector: [-15 deg, +15 deg] = [-0.2618 rad, +0.2618 rad]
-            if -0.2618 <= angle <= 0.2618:
-                front_ranges.append(eff_r)
-
-            # Left sector: [+15 deg, +90 deg] = [0.2618 rad, +1.5708 rad]
-            if 0.2618 < angle <= 1.5708:
-                left_ranges.append(eff_r)
-
-            # Right sector: [-90 deg, -15 deg] = [-1.5708 rad, -0.2618 rad]
-            if -1.5708 <= angle < -0.2618:
-                right_ranges.append(eff_r)
-
-        if valid_count == 0:
-            # Completely invalid or blinded sensor: fail-safe zero distance
-            self.pipeline.handle_sensor_ranges(0.0, 0.0, 0.0)
-            return
-
-        d_l = min(left_ranges) if left_ranges else r_max
-        d_r = min(right_ranges) if right_ranges else r_max
-        d_f = min(front_ranges) if front_ranges else min(d_l, d_r)
-
-        # Dispatch real sensor sector ranges into the neural pipeline
+        d_l, d_r, d_f = SensoryEncoder.extract_sector_distances(
+            ranges,
+            float(msg.angle_min),
+            float(msg.angle_increment),
+            range_min=float(getattr(msg, 'range_min', 0.10)),
+            range_max=float(getattr(msg, 'range_max', 15.0)),
+        )
         self.pipeline.handle_sensor_ranges(d_l, d_r, d_f)
 
     def control_cycle(self):
@@ -1165,8 +1202,8 @@ class FlyBrainNode(Node):
                 telemetry_msg = String()
                 telemetry_msg.data = json.dumps(snapshot)
                 self.telemetry_pub.publish(telemetry_msg)
-            except Exception:
-                pass
+            except Exception as exc:
+                _logger.warning("Sleep telemetry publication failed: %s", exc)
             return
 
         # Rule 1: Stale Sensor Watchdog Check (Requires fresh sensor scan before motion)
@@ -1202,8 +1239,8 @@ class FlyBrainNode(Node):
                 telemetry_msg = String()
                 telemetry_msg.data = json.dumps(snapshot)
                 self.telemetry_pub.publish(telemetry_msg)
-            except Exception:
-                pass
+            except Exception as exc:
+                _logger.warning("Watchdog telemetry publication failed: %s", exc)
             return
 
         # Rule 2: Neural Worker Health Check
@@ -1256,7 +1293,14 @@ class FlyBrainNode(Node):
             active_source = "NEURAL"
             raw_cmd_vx = getattr(self.pipeline, 'last_raw_vx', safe_vx)
             raw_cmd_wz = getattr(self.pipeline, 'last_raw_wz', safe_wz)
-            if d_min <= hard_stop_threshold:
+            if self.pipeline.safety.emergency_stop_latched:
+                safe_vx, safe_wz, status = 0.0, 0.0, "EMERGENCY_STOP"
+            elif (
+                len(self.pipeline.timeline) > 0
+                and (now - self.pipeline.safety.last_brain_time) > self.pipeline.safety.timeout_sec
+            ):
+                safe_vx, safe_wz, status = 0.0, 0.0, "FAULT_BRAIN_TIMEOUT"
+            elif d_min <= hard_stop_threshold:
                 safe_vx, safe_wz, status = 0.0, 0.0, "SAFETY_OVERRIDE_OBSTACLE"
 
         # Rule 4: Critical Fault & Emergency Stops
@@ -1305,27 +1349,27 @@ class FlyBrainNode(Node):
             telemetry_msg = String()
             telemetry_msg.data = json.dumps(snapshot)
             self.telemetry_pub.publish(telemetry_msg)
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.warning("Control cycle telemetry publication failed: %s", exc)
 
     def destroy_node(self):
         """Clean shutdown publishing safe zero velocity and stopping worker thread."""
         try:
             self.get_logger().info("Shutting down FlyBrainNode. Publishing zero-velocity stop...")
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("Logger unavailable during shutdown: %s", exc)
         stop_twist = Twist()
         stop_twist.linear.x = 0.0
         stop_twist.angular.z = 0.0
         try:
             self.cmd_vel_pub.publish(stop_twist)
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("Zero-velocity stop publish failed during shutdown: %s", exc)
         self.pipeline.stop()
         try:
             super().destroy_node()
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("super().destroy_node() raised during shutdown: %s", exc)
 
 
 def main(args=None):
@@ -1337,15 +1381,15 @@ def main(args=None):
             rclpy.spin(node)
         except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
             pass
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.error("Unhandled exception in FlyBrainNode spin: %s", exc, exc_info=True)
         finally:
             node.destroy_node()
             if rclpy.ok():
                 try:
                     rclpy.shutdown()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    _logger.debug("rclpy.shutdown() failed: %s", exc)
     else:
         print("[FlyBrainNode] Warning: rclpy is not installed in the current environment.")
         print("[FlyBrainNode] To run standalone demonstration, use: ros2 run fly_brain_ros standalone_demo")

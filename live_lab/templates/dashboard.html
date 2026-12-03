@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Drosophila Connectome Neuro-Robotics Laboratory</title>
+  <link rel="stylesheet" href="/static/dashboard.css">
+  <script src="/static/three.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <h1 class="brand-title">
+        Drosophila Connectome Lab
+        <span class="brand-subtitle">v783 &bull; 138,639 LIF</span>
+      </h1>
+      <div class="status-strip" role="status" aria-live="polite">
+        <span class="badge badge-awake" id="badgeLifecycle">AWAKE</span>
+        <span class="badge badge-awake" id="badgeSafety">NOMINAL</span>
+        <span class="badge badge-ready" id="badgeCheckpoint">CP: READY</span>
+        <span class="badge" id="badgeSourceMode">STANDALONE</span>
+      </div>
+    </div>
+    <div class="topbar-controls">
+      <button type="button" class="btn btn-sleep" id="btnSleep" onclick="requestSleep()">&#9646;&#9646; Sleep</button>
+      <button type="button" class="btn btn-wake" id="btnWake" onclick="requestWake()">&#9654; Wake</button>
+      <button type="button" class="btn btn-mode active" id="btnAuto" onclick="setControlMode('auto')">Connectome Autonomous</button>
+      <button type="button" class="btn btn-mode" id="btnTeach" onclick="setControlMode('teach')">Teacher Override</button>
+    </div>
+  </header>
+
+  <main class="workstation-grid">
+    <!-- WINDOW 1: SIMULATED ROBOT & ARENA -->
+    <section class="card win-arena" aria-label="Window 1 Simulated Robot and Arena">
+      <div class="card-header">
+        <div class="card-title">
+          <span class="win-index">W1</span>
+          <span>Simulated Robot &amp; Arena</span>
+        </div>
+        <span class="card-meta" id="kinematicsReadout">v: 0.00 m/s &bull; &omega;: 0.00 rad/s</span>
+      </div>
+
+      <div class="arena-toolbar">
+        <div class="toolbar-group">
+          <button type="button" class="arena-btn" id="btnZoomIn" onclick="arenaZoomIn()" title="Zoom In (+ / Wheel Up)" aria-label="Zoom In">+</button>
+          <button type="button" class="arena-btn" id="btnZoomOut" onclick="arenaZoomOut()" title="Zoom Out (- / Wheel Down)" aria-label="Zoom Out">&minus;</button>
+          <button type="button" class="arena-btn" id="btnResetView" onclick="arenaResetView()" title="Reset Camera View (R)">Reset</button>
+          <button type="button" class="arena-btn" id="btnCenterRobot" onclick="arenaCenterRobot()" title="Center Camera on Robot (C)">Center</button>
+          <button type="button" class="arena-btn active" id="btnFollowRobot" onclick="arenaToggleFollow()" title="Toggle Camera Follow Robot (F)">Follow: ON</button>
+          <button type="button" class="arena-btn" id="btnFitArena" onclick="arenaFitArena()" title="Fit 20m x 20m Arena (A)">Fit Arena</button>
+        </div>
+        <div class="toolbar-group">
+          <span class="toolbar-label">Layers</span>
+          <button type="button" class="arena-btn active" id="btnLayerRays" onclick="arenaToggleLayer('rays')" title="Toggle LiDAR beams">Rays</button>
+          <button type="button" class="arena-btn active" id="btnLayerHits" onclick="arenaToggleLayer('hits')" title="Toggle LiDAR obstacle hits">Hits</button>
+          <button type="button" class="arena-btn active" id="btnLayerTrail" onclick="arenaToggleLayer('trail')" title="Toggle trajectory trail">Trail</button>
+          <button type="button" class="arena-btn active" id="btnLayerGrid" onclick="arenaToggleLayer('grid')" title="Toggle world coordinate grid">Grid</button>
+          <button type="button" class="arena-btn active" id="btnLayerWalls" onclick="arenaToggleLayer('walls')" title="Toggle boundary walls and obstacles">Walls</button>
+        </div>
+      </div>
+
+      <div class="arena-viewport-container">
+        <canvas id="arenaCanvas" aria-label="2D Robot Arena Map"></canvas>
+        <div class="arena-telemetry-hud" id="arenaTelemetryHud">
+          <div class="hud-line"><span class="hud-lbl">POSE</span><span class="hud-val" id="hudPose">X: +0.00m &bull; Y: -6.00m &bull; 90.0&deg;</span></div>
+          <div class="hud-line"><span class="hud-lbl">VEL</span><span class="hud-val" id="hudVel">v: 0.00 m/s &bull; &omega;: 0.00 rad/s</span></div>
+          <div class="hud-line"><span class="hud-lbl">STATE</span><span class="hud-val" id="hudState"><span class="badge-state badge-awake">AWAKE</span> <span class="badge-motion" id="hudMotionState">WAITING_FOR_SENSORS</span></span></div>
+          <div class="hud-line"><span class="hud-lbl">LIDAR</span><span class="hud-val" id="hudLidar"><span id="hudLidarStatus" class="hud-fresh">ACTIVE</span> &bull; <span id="hudLidarHits">0 hits</span></span></div>
+          <div class="hud-line"><span class="hud-lbl">SAFETY</span><span class="hud-val" id="hudSafety">NOMINAL</span></div>
+        </div>
+        <div class="arena-status-hud" id="arenaStatusHud">
+          Scale: <span id="hudScale">16.0</span> px/m &bull; <span id="hudMode">Follow: ON</span>
+        </div>
+        <div class="arena-hint-hud">
+          Drag: Pan &bull; Wheel: Zoom &bull; Dbl-Click: Center
+        </div>
+      </div>
+
+      <div class="lidar-strip">
+        <div class="lidar-cell"><span>Front</span><strong id="valDistFront">10.0m</strong></div>
+        <div class="lidar-cell"><span>Left</span><strong id="valDistLeft">10.0m</strong></div>
+        <div class="lidar-cell"><span>Right</span><strong id="valDistRight">10.0m</strong></div>
+        <div class="lidar-cell"><span>Min</span><strong id="valDistMin" style="color:var(--sig-amber);">10.0m</strong></div>
+      </div>
+    </section>
+
+    <!-- WINDOW 2: WHOLE-BRAIN CONNECTOME VIEWER & PHYSIOLOGICAL INSPECTOR -->
+    <section class="card win-connectome" aria-label="Window 2 Whole-Brain Connectome Viewer">
+      <div class="card-header">
+        <div class="card-title">
+          <span class="win-index">W2</span>
+          <span>Whole-Brain Connectome (3D Spatial Viewer)</span>
+        </div>
+        <span class="card-meta" id="viewerStats">138,639 Neurons &bull; Active: 0</span>
+      </div>
+
+      <div id="viewer3dContainer">
+        <div class="viewer-hud">Left-Drag: Orbit &bull; Right/Shift-Drag: Pan &bull; Wheel: Zoom &bull; Click: Inspect</div>
+        <div class="viewer-legend">
+          <div class="legend-heading">FlyWire Neuropils</div>
+          <div><span style="color:#1fb8fc;">&#9632;</span> Optic L (LC4) &nbsp;<span style="color:#1ff2e1;">&#9632;</span> Optic R</div>
+          <div><span style="color:#fcc81f;">&#9632;</span> Central Complex &nbsp;<span style="color:#be61f7;">&#9632;</span> Antennal / JO</div>
+          <div><span style="color:#f7663e;">&#9632;</span> SEZ Taste &nbsp;<span style="color:#26f276;">&#9632;</span> Descending Motor</div>
+          <div><span style="color:#ffffff;">&#9679;</span> Live Spike Event (Exact Coord)</div>
+        </div>
+      </div>
+
+      <div class="viewer-toolbar">
+        <div class="layer-toggles">
+          <button type="button" class="btn-layer active" onclick="setNeuropilFilter('all', this)">All</button>
+          <button type="button" class="btn-layer" onclick="setNeuropilFilter('optic', this)">Optic</button>
+          <button type="button" class="btn-layer" onclick="setNeuropilFilter('cx', this)">CX</button>
+          <button type="button" class="btn-layer" onclick="setNeuropilFilter('sez', this)">SEZ</button>
+          <button type="button" class="btn-layer" onclick="setNeuropilFilter('motor', this)">Motor</button>
+        </div>
+        <div>
+          <label for="landmarkSelect" class="sr-only">Jump to Biological Neuron</label>
+          <select id="landmarkSelect" class="select-dark" onchange="selectLandmark(this.value)">
+            <option value="">Jump to Landmark Neuron...</option>
+            <option value="720575940644438551">DNa01_left (Turn Right)</option>
+            <option value="720575940627787609">DNa01_right (Turn Left)</option>
+            <option value="720575940626730883">P9_oDN1_left (Forward Walk)</option>
+            <option value="720575940620300308">P9_oDN1_right (Forward Walk)</option>
+            <option value="720575940616026939">MDN_1 (Moonwalker)</option>
+            <option value="720575940622838154">Giant_Fiber_1 (Escape)</option>
+            <option value="720575940605598892">LC4_left_01 (Looming)</option>
+            <option value="720575940616885538">Sugar_GRN_01 (Appetitive)</option>
+            <option value="720575940619072513">Bitter_GRN_01 (Aversive)</option>
+            <option value="720575940645106376">JO_EV_01 (Mechanosensory)</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Real-Time Per-Neuropil Firing Readout -->
+      <div class="neuropil-bars" id="neuropilActivityGrid" aria-label="Real-time Neuropil Spike Activity">
+        <div class="np-bar-cell"><div class="np-bar-head"><span>OL_L</span><span id="npCnt1">0</span></div><div class="np-bar-track"><div class="np-bar-fill" id="npBar1"></div></div></div>
+        <div class="np-bar-cell"><div class="np-bar-head"><span>OL_R</span><span id="npCnt2">0</span></div><div class="np-bar-track"><div class="np-bar-fill" id="npBar2"></div></div></div>
+        <div class="np-bar-cell"><div class="np-bar-head"><span>CX</span><span id="npCnt3">0</span></div><div class="np-bar-track"><div class="np-bar-fill" id="npBar3" style="background:var(--sig-amber);"></div></div></div>
+        <div class="np-bar-cell"><div class="np-bar-head"><span>AL/JO</span><span id="npCnt4">0</span></div><div class="np-bar-track"><div class="np-bar-fill" id="npBar4" style="background:var(--sig-violet);"></div></div></div>
+        <div class="np-bar-cell"><div class="np-bar-head"><span>SEZ</span><span id="npCnt5">0</span></div><div class="np-bar-track"><div class="np-bar-fill" id="npBar5" style="background:var(--sig-rose);"></div></div></div>
+        <div class="np-bar-cell"><div class="np-bar-head"><span>DN</span><span id="npCnt6">0</span></div><div class="np-bar-track"><div class="np-bar-fill" id="npBar6" style="background:var(--sig-emerald);"></div></div></div>
+        <div class="np-bar-cell"><div class="np-bar-head"><span>CB</span><span id="npCnt7">0</span></div><div class="np-bar-track"><div class="np-bar-fill" id="npBar7" style="background:var(--sig-indigo);"></div></div></div>
+      </div>
+
+      <div class="inspector-panel">
+        <div class="search-row">
+          <label for="neuronSearchInput" class="sr-only">FlyWire ID or neuron name</label>
+          <input type="text" id="neuronSearchInput" class="input-dark" value="720575940644438551" placeholder="FlyWire ID (e.g. 720575940644438551), index, or name (DNa01_left)">
+          <button type="button" class="btn btn-action btn-sm" onclick="searchNeuron()">Inspect Neuron</button>
+        </div>
+        <div class="inspector-grid">
+          <div class="inspect-metric">
+            <div class="inspect-label">FlyWire ID</div>
+            <div class="inspect-val" id="insId" style="color:var(--sig-cyan);">720575940644438551</div>
+          </div>
+          <div class="inspect-metric">
+            <div class="inspect-label">Biological Name</div>
+            <div class="inspect-val" id="insName">DNa01_left</div>
+          </div>
+          <div class="inspect-metric">
+            <div class="inspect-label">Neuropil / Group</div>
+            <div class="inspect-val" id="insGroup">Descending Motor</div>
+          </div>
+          <div class="inspect-metric">
+            <div class="inspect-label">Membrane Vm</div>
+            <div class="inspect-val" id="insVoltage">-52.0 mV</div>
+          </div>
+        </div>
+        <div class="inspector-role" id="insRole">Role: Asymmetric steering / turning (right bias).</div>
+        <div class="synapse-tables">
+          <div class="syn-col">
+            <div class="syn-col-title">Top Presynaptic Inputs</div>
+            <div id="insPreTable"><span class="syn-empty">Querying incoming synapses...</span></div>
+          </div>
+          <div class="syn-col">
+            <div class="syn-col-title">Top Postsynaptic Targets</div>
+            <div id="insPostTable"><span class="syn-empty">Querying outgoing targets...</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="scientific-notice">
+        Spatial Partitioning: FlyWire MaleCNS v783 / Shiu et al. (2024) biological neuropils, preserving exact 64-bit neuron identifiers.
+      </div>
+    </section>
+
+    <!-- WINDOW 3: SYNCHRONIZED SENSORY -> CONNECTOME -> MOTOR TIMELINE -->
+    <section class="card win-timeline" aria-label="Window 3 Synchronized Telemetry Timeline">
+      <div class="card-header">
+        <div class="card-title">
+          <span class="win-index">W3</span>
+          <span>Synchronized Sensory &rarr; Connectome &rarr; Motor Timeline</span>
+        </div>
+        <div class="timeline-legend">
+          <span class="legend-chip"><span class="legend-swatch" style="background:var(--sig-cyan);"></span>Front Range (0-6m)</span>
+          <span class="legend-chip"><span class="legend-swatch" style="background:var(--sig-emerald);"></span>Speed (0-0.4 m/s)</span>
+          <span class="legend-chip"><span class="legend-swatch" style="background:var(--sig-amber);"></span>Motor Drive Rate</span>
+          <span class="legend-chip"><span class="legend-swatch" style="background:var(--sig-violet);"></span>Whole-Brain Spikes</span>
+        </div>
+      </div>
+      <canvas id="timelineCanvas" aria-label="Time-series strip chart"></canvas>
+    </section>
+
+    <!-- WINDOW 4: LEARNING, REINFORCEMENT & TELEOP CONSOLE -->
+    <section class="card win-learning" aria-label="Window 4 Learning and Reinforcement Console">
+      <div class="card-header">
+        <div class="card-title">
+          <span class="win-index">W4</span>
+          <span>Learning &amp; Reinforcement</span>
+        </div>
+        <span class="card-meta" id="learningUpdatesBadge">Updates: 0</span>
+      </div>
+
+      <div class="reinforce-controls">
+        <button type="button" class="btn btn-reward btn-sm" onclick="sendReward()">+ Reward (PAM)</button>
+        <button type="button" class="btn btn-punish btn-sm" onclick="sendPunish()">&minus; Punish (PPL1)</button>
+        <div class="magnitude-select" role="group" aria-label="Reinforcement Magnitude">
+          <span>Mag</span>
+          <button type="button" class="mag-btn" onclick="setMag(0.25, this)">0.25</button>
+          <button type="button" class="mag-btn" onclick="setMag(0.50, this)">0.50</button>
+          <button type="button" class="mag-btn active" onclick="setMag(1.00, this)">1.00</button>
+          <button type="button" class="mag-btn" onclick="setMag(1.50, this)">1.50</button>
+        </div>
+      </div>
+
+      <div class="search-row">
+        <label for="reinforceNote" class="sr-only">Reinforcement note</label>
+        <input type="text" id="reinforceNote" class="input-dark" placeholder="Optional teaching annotation...">
+      </div>
+
+      <div class="learning-meters">
+        <div class="meter-card">
+          <div class="meter-title">Steer Margin (&Delta;d)</div>
+          <div class="meter-value" id="meterDeltaSteer">+0.00m</div>
+        </div>
+        <div class="meter-card">
+          <div class="meter-title">Directional Bias</div>
+          <div class="meter-value" id="meterDirBias">0.00</div>
+        </div>
+        <div class="meter-card">
+          <div class="meter-title">Clutter Speed Factor</div>
+          <div class="meter-value" id="meterSpeedFactor">1.00</div>
+        </div>
+      </div>
+
+      <div class="teleop-row">
+        <div class="teleop-dpad" role="group" aria-label="Teacher Manual Teleoperation">
+          <button type="button" class="btn btn-sm" onclick="sendTeleop('forward')" title="Command Forward">&#9650; Fwd</button>
+          <button type="button" class="btn btn-sm" onclick="sendTeleop('left')" title="Command Left">&#9668; Left</button>
+          <button type="button" class="btn btn-danger-outline btn-sm" onclick="sendTeleop('stop')" title="Stop Motion">&#9632; Stop</button>
+          <button type="button" class="btn btn-sm" onclick="sendTeleop('right')" title="Command Right">Right &#9658;</button>
+          <button type="button" class="btn btn-sm" onclick="sendTeleop('backward')" title="Command Backward">&#9660; Back</button>
+        </div>
+        <div class="learning-actions-col">
+          <button type="button" class="btn btn-sm" id="btnConsolidateMemory" onclick="consolidateMemory()" title="Consolidate episodic traces">Consolidate</button>
+          <button type="button" class="btn btn-danger-outline btn-sm" id="btnResetLearning" onclick="resetLearningState()" title="Reset learned policy parameters">Reset</button>
+        </div>
+      </div>
+
+      <div class="episode-history" id="episodeHistoryList">
+        <div class="syn-empty" style="text-align:center; padding:12px;">Awaiting reinforcement events and obstacle encounters.</div>
+      </div>
+    </section>
+
+    <!-- WINDOW 5: SIMULATED AFFECT & SELF-MONITORING -->
+    <section class="card win-affect" aria-label="Window 5 Simulated Affect and Internal State">
+      <div class="card-header">
+        <div class="card-title">
+          <span class="win-index">W5</span>
+          <span>Internal State &amp; Affect</span>
+        </div>
+        <span class="card-meta">Computational Metrics</span>
+      </div>
+
+      <div class="affect-grid">
+        <div class="affect-box">
+          <div class="affect-name"><span>Surprise</span><strong id="valSurprise">0.00</strong></div>
+          <div class="affect-bar-wrap"><div class="affect-bar-fill" id="barSurprise" style="width:0%;"></div></div>
+        </div>
+        <div class="affect-box">
+          <div class="affect-name"><span>Vigilance</span><strong id="valVigilance">0.00</strong></div>
+          <div class="affect-bar-wrap"><div class="affect-bar-fill" id="barVigilance" style="width:0%; background:var(--sig-amber);"></div></div>
+        </div>
+        <div class="affect-box">
+          <div class="affect-name"><span>Fatigue</span><strong id="valFatigue">0.00</strong></div>
+          <div class="affect-bar-wrap"><div class="affect-bar-fill" id="barFatigue" style="width:0%; background:var(--sig-violet);"></div></div>
+        </div>
+        <div class="affect-box">
+          <div class="affect-name"><span>Confidence</span><strong id="valConfidence">1.00</strong></div>
+          <div class="affect-bar-wrap"><div class="affect-bar-fill" id="barConfidence" style="width:100%; background:var(--sig-emerald);"></div></div>
+        </div>
+        <div class="affect-box">
+          <div class="affect-name"><span>Uncertainty</span><strong id="valUncertainty">0.00</strong></div>
+          <div class="affect-bar-wrap"><div class="affect-bar-fill" id="barUncertainty" style="width:0%; background:var(--sig-rose);"></div></div>
+        </div>
+        <div class="affect-box">
+          <div class="affect-name"><span>Valence [-1..+1]</span><strong id="valValence">+0.50</strong></div>
+          <div class="affect-bar-wrap"><div class="affect-bar-fill" id="barValence" style="width:75%; background:var(--sig-emerald);"></div></div>
+        </div>
+      </div>
+
+      <div class="memory-lesson-box">
+        <strong>Active Memory Lesson:</strong> <span id="valMemoryLesson">Nominal open terrain.</span>
+      </div>
+    </section>
+
+    <!-- WINDOW 6: SLEEP / WAKE LIFECYCLE & CHECKPOINT MANIFEST -->
+    <section class="card win-lifecycle" aria-label="Window 6 Sleep Wake Lifecycle and Checkpoints">
+      <div class="card-header">
+        <div class="card-title">
+          <span class="win-index">W6</span>
+          <span>Lifecycle &amp; Checkpoints</span>
+        </div>
+        <span class="card-meta" id="lifecycleHeaderMeta">Atomic SHA-256</span>
+      </div>
+
+      <div class="lifecycle-kv-grid">
+        <div class="kv-card">
+          <div class="kv-label">State Machine</div>
+          <div class="kv-val" id="lifecycleStateVal">AWAKE</div>
+        </div>
+        <div class="kv-card">
+          <div class="kv-label">Child Stack</div>
+          <div class="kv-val" id="lifecycleSimVal">UNMANAGED</div>
+        </div>
+        <div class="kv-card">
+          <div class="kv-label">Sleep Cycles</div>
+          <div class="kv-val" id="lifecycleSleepCount">0</div>
+        </div>
+      </div>
+
+      <div class="cp-meta-box">
+        <div><strong>Checkpoint:</strong> <span id="lifecycleCpPath">~/.ros/fly_brain_checkpoint.json</span></div>
+        <div style="margin-top:3px;"><strong>Status:</strong> <span id="lifecycleCpIntegrity">PENDING</span></div>
+      </div>
+
+      <div class="lifecycle-log" id="lifecycleTransitionsList">
+        <div class="lc-row">Initialized lifecycle telemetry monitor.</div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/dashboard.js"></script>
+</body>
+</html>

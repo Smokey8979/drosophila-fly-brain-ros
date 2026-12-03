@@ -40,8 +40,7 @@ class MushroomBodyCircuit:
         self.tau_eligibility = tau_eligibility
         self.decay_rate = decay_rate
 
-        if seed is not None:
-            np.random.seed(seed)
+        self.rng = np.random.default_rng(seed)
 
         # Odor-to-KC projections: fixed random projection matrix for odors
         # Each odor gets a unique sparse subset of KCs

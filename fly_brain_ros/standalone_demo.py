@@ -16,7 +16,7 @@ pkg_root = Path(__file__).resolve().parents[1]
 if str(pkg_root) not in sys.path:
     sys.path.insert(0, str(pkg_root))
 
-from fly_brain_ros.fly_brain_node import FlyBrainControllerPipeline
+from fly_brain_ros.fly_brain_node import FlyBrainControllerPipeline, resolve_connectome_path
 from fly_brain_ros.mock_chassis import MockFourWheelChassis
 
 
@@ -26,12 +26,10 @@ def run_standalone_demo(num_cycles=5, cycle_dt=0.1):
     print(" DROSOPHILA CONNECTOME 4-WHEEL ROBOT CONTROL: STANDALONE DEMO")
     print("=" * 70)
 
-    # Resolve default data paths
-    workspace_root = pkg_root.parent
-    data_dir = workspace_root / 'fly-brain' / 'data'
-    comp_path = str(data_dir / '2025_Completeness_783.csv')
-    conn_path = str(data_dir / '2025_Connectivity_783.parquet')
-    cache_dir = str(data_dir)
+    # Resolve default data paths cleanly across editable or installed environments
+    comp_path = resolve_connectome_path("", "2025_Completeness_783.csv")
+    conn_path = resolve_connectome_path("", "2025_Connectivity_783.parquet")
+    cache_dir = os.path.dirname(conn_path)
 
     print(f"[DEMO] Loading connectome completeness: {comp_path}")
     print(f"[DEMO] Loading connectome connectivity:   {conn_path}")
@@ -60,12 +58,11 @@ def run_standalone_demo(num_cycles=5, cycle_dt=0.1):
             angle_min = scan['angle_min']
             angle_inc = scan['angle_increment']
 
-            # Extract sector ranges
-            rates_dict = pipeline.encoder.encode_laserscan(ranges, angle_min, angle_inc)
-            min_dist = min(ranges)
-
-            # Pass ranges into pipeline
-            pipeline.handle_sensor_ranges(min_dist, min_dist, min_dist)
+            # Extract distinct left, right, front obstacle distances
+            d_left, d_right, d_front = pipeline.encoder.extract_sector_distances(
+                ranges, angle_min, angle_inc
+            )
+            pipeline.handle_sensor_ranges(d_left, d_right, d_front)
 
             # Wait for control cycle period
             sleep(cycle_dt)

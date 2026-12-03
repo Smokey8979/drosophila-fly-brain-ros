@@ -198,7 +198,7 @@ graceful_save_and_shutdown() {
 
     local mtime_before=0
     if [ -f "$CHECKPOINT_FILE" ]; then
-        mtime_before=$(stat -c %Y "$CHECKPOINT_FILE" 2>/dev/null || echo 0)
+        mtime_before=$(python3 -c "import os,sys; print(os.stat(sys.argv[1]).st_mtime_ns)" "$CHECKPOINT_FILE" 2>/dev/null || echo 0)
     fi
 
     # Step 2: Request sleep through production lifecycle interface
@@ -215,13 +215,13 @@ graceful_save_and_shutdown() {
             "data: 'SLEEP'" >/dev/null 2>&1 || true
     fi
 
-    # Step 3: Wait for checkpoint commit and lifecycle status update
+    # Step 3: Wait for checkpoint commit and lifecycle status update (nanosecond precision)
     echo "[3/6] Waiting for atomic checkpoint flush..."
     local flushed=0
     for i in {1..20}; do
         if [ -f "$CHECKPOINT_FILE" ]; then
             local mtime_now=0
-            mtime_now=$(stat -c %Y "$CHECKPOINT_FILE" 2>/dev/null) || mtime_now=0
+            mtime_now=$(python3 -c "import os,sys; print(os.stat(sys.argv[1]).st_mtime_ns)" "$CHECKPOINT_FILE" 2>/dev/null) || mtime_now=0
             if [ "$mtime_now" -gt "$mtime_before" ] || [ "$mtime_before" -eq 0 ]; then
                 flushed=1
                 break

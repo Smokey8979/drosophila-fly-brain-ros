@@ -1,5 +1,6 @@
 """Integrated Closed-Loop Embodied Fly Agent."""
 
+from collections import deque
 import math
 from typing import Dict, List, Optional, Tuple, Any
 import numpy as np
@@ -38,9 +39,10 @@ class EmbodiedFlyAgent:
         )
         self.visual_circuit = VisualLoomingCircuit()
         self.compass = CentralComplexCompass()
+        self.rng = np.random.default_rng(seed)
 
-        # Telemetry history
-        self.history: List[Dict[str, Any]] = []
+        # Bounded telemetry history
+        self.history: deque = deque(maxlen=2000)
         self.last_obs: Optional[Dict[str, Any]] = None
 
     def reset(self, x: float = 0.0, y: float = 0.0, theta: Optional[float] = None, reset_memory: bool = False):
@@ -48,6 +50,7 @@ class EmbodiedFlyAgent:
         obs = self.arena.reset(x=x, y=y, theta=theta)
         self.last_obs = obs
         self.mb_circuit.reset_state(reset_weights=reset_memory)
+        self.visual_circuit.reset()
         self.compass.reset(heading=self.arena.theta)
         return obs
 
@@ -92,8 +95,8 @@ class EmbodiedFlyAgent:
         escape_steer = vis_out["escape_steer_bias"]
         total_steer_bias = escape_steer + olfactory_steer
 
-        # Add small spontaneous exploration wander noise
-        wander = float(np.random.normal(0.0, 0.5))
+        # Add small spontaneous exploration wander noise using local RNG
+        wander = float(self.rng.normal(0.0, 0.5))
         net_turn = total_steer_bias + wander
 
         # Convert to left/right DNa steering signals

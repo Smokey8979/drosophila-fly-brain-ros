@@ -743,9 +743,11 @@ class LiveBrainLaboratory:
             ang0 = (i / 16.0) * 2.0 * math.pi
             ang1 = ((i + 1) / 16.0) * 2.0 * math.pi
             rate = float(wedge_rates[i]) if i < len(wedge_rates) else 0.0
-            # Higher rate -> brighter magenta/purple
-            intensity = int(min(255, rate * 800))
-            color_hex = f"#{intensity:02x}{int(intensity*0.3):02x}{255:02x}"
+            # Higher rate -> brighter magenta/purple (clamped safely for Tk hex color)
+            raw_int = 0.0 if math.isnan(rate) else rate * 800.0
+            intensity = max(0, min(255, int(raw_int)))
+            g_chan = max(0, min(255, int(intensity * 0.3)))
+            color_hex = f"#{intensity:02x}{g_chan:02x}{255:02x}"
             x_w = compass_cx + (comp_r - 10) * math.cos(ang0)
             y_w = compass_cy - (comp_r - 10) * math.sin(ang0)
             cv.create_line(compass_cx, compass_cy, x_w, y_w, fill=color_hex, width=2)
@@ -768,9 +770,9 @@ class LiveBrainLaboratory:
 
         v_curr = info["v"]
         w_curr = info["omega"]
-        track_b = 0.36
-        v_l = v_curr - (track_b / 2.0) * w_curr
-        v_r = v_curr + (track_b / 2.0) * w_curr
+        track_b_cm = 36.0  # 0.36 m wheel separation expressed in cm to match v_curr (cm/s)
+        v_l = v_curr - (track_b_cm / 2.0) * w_curr
+        v_r = v_curr + (track_b_cm / 2.0) * w_curr
 
         # Wheel velocity gauges
         cv.create_text(270, 335, anchor=tk.W, text=f"Left Wheels:  {v_l:5.1f} cm/s", font=("Courier", 9, "bold"), fill="#80cbc4")

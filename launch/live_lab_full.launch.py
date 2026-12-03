@@ -71,6 +71,7 @@ def generate_launch_description():
     start_dashboard = LaunchConfiguration("start_dashboard", default="true")
     dashboard_port = LaunchConfiguration("dashboard_port", default="5000")
     start_asleep = LaunchConfiguration("start_asleep", default="false")
+    checkpoint_file = LaunchConfiguration("checkpoint_file", default="")
 
     declare_use_sim_time = DeclareLaunchArgument(
         "use_sim_time",
@@ -96,6 +97,11 @@ def generate_launch_description():
         "start_asleep",
         default_value="false",
         description="Start robot in persistent ASLEEP state if true",
+    )
+    declare_checkpoint_file = DeclareLaunchArgument(
+        "checkpoint_file",
+        default_value="",
+        description="Path to persistent brain checkpoint file (empty = canonical path)",
     )
 
     # 1. Start Gazebo Fortress Simulator via ros_gz_sim
@@ -135,6 +141,7 @@ def generate_launch_description():
         package="ros_gz_bridge",
         executable="parameter_bridge",
         arguments=[
+            "/clock@rosgraph_msgs/msg/Clock[ignition.msgs.Clock",
             "/cmd_vel@geometry_msgs/msg/Twist]ignition.msgs.Twist",
             "/scan@sensor_msgs/msg/LaserScan[ignition.msgs.LaserScan",
             "/odom@nav_msgs/msg/Odometry[ignition.msgs.Odometry",
@@ -151,6 +158,7 @@ def generate_launch_description():
             config_file,
             {
                 "use_sim_time": use_sim_time,
+                "checkpoint_file": checkpoint_file,
                 "start_asleep": PythonExpression(["'", start_asleep, "'.lower() in ['true', '1', 'yes']"]),
             },
         ],
@@ -177,6 +185,7 @@ def generate_launch_description():
         declare_start_dashboard,
         declare_dashboard_port,
         declare_start_asleep,
+        declare_checkpoint_file,
         gz_sim,
         spawn_robot,
         bridge,

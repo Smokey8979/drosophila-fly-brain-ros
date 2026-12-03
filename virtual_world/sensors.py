@@ -160,6 +160,10 @@ class CompoundEyeSensor:
                 b = 2.0 * (fx * dx + fy * dy)
                 c = fx * fx + fy * fy - r * r
                 disc = b * b - 4.0 * c
+                if c <= 0.0:
+                    # Origin lies inside or on obstacle boundary -> immediate contact (0.0 clearance)
+                    min_dist = 0.0
+                    break
                 if disc >= 0:
                     sqrt_disc = math.sqrt(disc)
                     t1 = (-b - sqrt_disc) / 2.0

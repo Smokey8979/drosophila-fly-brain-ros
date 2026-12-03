@@ -101,8 +101,7 @@ class FlyArena:
             dt: Environment timestep in seconds (default 20 ms).
             seed: Random seed for reproducibility.
         """
-        if seed is not None:
-            np.random.seed(seed)
+        self.rng = np.random.default_rng(seed)
 
         self.width = width
         self.height = height

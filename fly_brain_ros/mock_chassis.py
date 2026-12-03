@@ -104,24 +104,101 @@ class MockFourWheelChassis:
                 cx = ox - self.x
                 cy = oy - self.y
 
+                dist_sq = cx * cx + cy * cy
+                # If origin lies inside or on obstacle surface, clamp to range_min
+                if dist_sq <= (orad * orad):
+                    min_hit = 0.1
+                    break
+
                 # Projection of circle center onto ray
                 proj = cx * ray_dx + cy * ray_dy
                 if proj > 0:
-                    perp_dist_sq = (cx * cx + cy * cy) - (proj * proj)
+                    perp_dist_sq = dist_sq - (proj * proj)
                     if perp_dist_sq < (orad * orad):
                         # Intersection distance
                         half_chord = math.sqrt(max(0.0, orad * orad - perp_dist_sq))
                         hit_dist = proj - half_chord
-                        if 0 < hit_dist < min_hit:
+                        if hit_dist >= 0.1 and hit_dist < min_hit:
                             min_hit = hit_dist
 
             ranges.append(float(min_hit))
 
+        angle_max = angle_min + max(0, num_rays - 1) * angle_increment
         return {
             'angle_min': angle_min,
-            'angle_max': angle_min + num_rays * angle_increment,
+            'angle_max': angle_max,
             'angle_increment': angle_increment,
             'range_min': 0.1,
             'range_max': max_range,
             'ranges': ranges
         }
+
+
+def main(args=None):
+    """Optional ROS 2 node entry point for mock differential chassis simulation."""
+    try:
+        import rclpy
+        from rclpy.node import Node
+        from geometry_msgs.msg import Twist
+        from sensor_msgs.msg import LaserScan
+        from nav_msgs.msg import Odometry
+    except ImportError:
+        chassis = MockFourWheelChassis()
+        chassis.set_cmd_vel(0.2, 0.1)
+        state = chassis.step_physics(0.1)
+        print(f"[MockChassis] Standalone mode step: {state}")
+        return
+
+    class MockChassisNode(Node):
+        def __init__(self):
+            super().__init__('mock_chassis')
+            self.chassis = MockFourWheelChassis()
+            self.scan_pub = self.create_publisher(LaserScan, '/scan', 10)
+            self.odom_pub = self.create_publisher(Odometry, '/odom', 10)
+            self.cmd_sub = self.create_subscription(Twist, '/cmd_vel', self._on_cmd, 10)
+            self.timer = self.create_timer(0.05, self._step)
+
+        def _on_cmd(self, msg: Twist):
+            self.chassis.set_cmd_vel(msg.linear.x, msg.angular.z)
+
+        def _step(self):
+            state = self.chassis.step_physics(0.05)
+            now_msg = self.get_clock().now().to_msg()
+            scan_data = self.chassis.generate_laserscan()
+            scan = LaserScan()
+            scan.header.stamp = now_msg
+            scan.header.frame_id = 'lidar_link'
+            scan.angle_min = float(scan_data['angle_min'])
+            scan.angle_max = float(scan_data['angle_max'])
+            scan.angle_increment = float(scan_data['angle_increment'])
+            scan.range_min = float(scan_data['range_min'])
+            scan.range_max = float(scan_data['range_max'])
+            scan.ranges = scan_data['ranges']
+            self.scan_pub.publish(scan)
+
+            odom = Odometry()
+            odom.header.stamp = now_msg
+            odom.header.frame_id = 'odom'
+            odom.child_frame_id = 'base_link'
+            odom.pose.pose.position.x = float(state['x'])
+            odom.pose.pose.position.y = float(state['y'])
+            odom.pose.pose.orientation.z = math.sin(state['yaw'] / 2.0)
+            odom.pose.pose.orientation.w = math.cos(state['yaw'] / 2.0)
+            odom.twist.twist.linear.x = float(state['v'])
+            odom.twist.twist.angular.z = float(state['w'])
+            self.odom_pub.publish(odom)
+
+    rclpy.init(args=args)
+    node = MockChassisNode()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()

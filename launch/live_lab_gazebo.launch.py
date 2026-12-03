@@ -8,7 +8,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 
 try:
@@ -52,7 +52,10 @@ def generate_launch_description():
     )
 
     # 1. Start Gazebo Fortress Simulator via ros_gz_sim
-    gz_args = f"-r {world_file}"
+    headless = LaunchConfiguration("headless", default="false")
+    gz_args = PythonExpression([
+        "'-r -s ' + '", world_file, "' if '", headless, "' == 'true' else '-r ' + '", world_file, "'"
+    ])
     gz_sim = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(
@@ -85,6 +88,7 @@ def generate_launch_description():
         package="ros_gz_bridge",
         executable="parameter_bridge",
         arguments=[
+            "/clock@rosgraph_msgs/msg/Clock[ignition.msgs.Clock",
             "/cmd_vel@geometry_msgs/msg/Twist]ignition.msgs.Twist",
             "/scan@sensor_msgs/msg/LaserScan[ignition.msgs.LaserScan",
             "/odom@nav_msgs/msg/Odometry[ignition.msgs.Odometry",

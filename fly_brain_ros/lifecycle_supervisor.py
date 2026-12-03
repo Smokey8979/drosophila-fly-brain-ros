@@ -12,6 +12,7 @@ Guarantees:
   5. Wake resumes from verified checkpoint rather than starting fresh from scratch.
 """
 
+import logging
 import os
 import signal
 import site
@@ -27,6 +28,8 @@ from fly_brain_ros.checkpoint_config import (
     validate_checkpoint_file,
     DEFAULT_CANONICAL_PATH,
 )
+
+_logger = logging.getLogger("lifecycle_supervisor")
 
 
 class SimulationLifecycleSupervisor:
@@ -52,6 +55,7 @@ class SimulationLifecycleSupervisor:
         self.current_state = initial_state
         self.subproc: Optional[subprocess.Popen] = None
         self.pgid: Optional[int] = None
+        self.managed_mode: bool = False
 
         self.last_transition_time = time.time()
         self.last_checkpoint_manifest: Dict[str, Any] = {}
@@ -94,6 +98,7 @@ class SimulationLifecycleSupervisor:
                 return True
 
             self._record_transition(self.STATE_RESTORING, "Spawning simulation stack.")
+            self.managed_mode = True
             cp_path = checkpoint_file or self.checkpoint_path
 
             # Locate sim_stack.launch.py
@@ -129,14 +134,21 @@ class SimulationLifecycleSupervisor:
             env.pop("WAYLAND_DISPLAY", None)
 
             try:
-                # Spawn in new process group to allow clean tree termination
-                self.subproc = subprocess.Popen(
-                    cmd,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    env=env,
-                    preexec_fn=os.setsid,
-                )
+                log_dir = Path(__file__).resolve().parents[1] / "test_logs"
+                log_dir.mkdir(parents=True, exist_ok=True)
+                log_path = log_dir / "sim_stack_managed.log"
+                log_fh = open(log_path, "ab")
+                try:
+                    # Spawn in new process group to allow clean tree termination
+                    self.subproc = subprocess.Popen(
+                        cmd,
+                        stdout=log_fh,
+                        stderr=subprocess.STDOUT,
+                        env=env,
+                        preexec_fn=os.setsid,
+                    )
+                finally:
+                    log_fh.close()
                 self.pgid = os.getpgid(self.subproc.pid)
                 self._record_transition(self.STATE_AWAKE, "Simulation stack spawned successfully.")
                 return True
@@ -153,22 +165,44 @@ class SimulationLifecycleSupervisor:
 
             self._record_transition(self.STATE_SLEEP_REQUESTED, "User requested sleep.")
 
+        prev_mtime = 0.0
+        if os.path.exists(self.checkpoint_path):
+            try:
+                prev_mtime = os.path.getmtime(self.checkpoint_path)
+            except OSError:
+                prev_mtime = 0.0
+
         # 1. Command zero velocity through ROS bridge
         if self.ros_bridge is not None:
             try:
                 self.ros_bridge.publish_teleop_cmd(0.0, 0.0)
                 self.ros_bridge.send_lifecycle_command("SLEEP")
-            except Exception:
-                pass
+            except Exception as exc:
+                _logger.warning("Failed to send SLEEP command over ROS bridge: %s", exc)
 
         if flush_delay > 0:
             time.sleep(flush_delay * 0.4)
 
-        # 2. Checkpoint state
+        # 2. Checkpoint state & wait for clean checkpoint flush if child stack is running
         with self.lock:
             self._record_transition(self.STATE_CHECKPOINTING, "Flushing and verifying checkpoint.")
+            child_alive = (self.subproc is not None and self.subproc.poll() is None)
 
-        if flush_delay > 0:
+        if child_alive:
+            deadline = time.time() + max(flush_delay, 2.5)
+            while time.time() < deadline:
+                if os.path.exists(self.checkpoint_path):
+                    try:
+                        if os.path.getmtime(self.checkpoint_path) > prev_mtime:
+                            ok, _, summary = validate_checkpoint_file(self.checkpoint_path)
+                            if ok:
+                                with self.lock:
+                                    self.last_checkpoint_manifest = summary
+                                break
+                    except OSError:
+                        pass
+                time.sleep(0.05)
+        elif flush_delay > 0:
             time.sleep(flush_delay * 0.6)
 
         # 3. Stop child process group cleanly
@@ -182,8 +216,8 @@ class SimulationLifecycleSupervisor:
                     except subprocess.TimeoutExpired:
                         os.killpg(self.pgid, signal.SIGKILL)
                         self.subproc.wait(timeout=1.0)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    _logger.warning("Error stopping managed child process group: %s", exc)
             self.subproc = None
             self.pgid = None
             self.sleep_cycle_count += 1
@@ -199,22 +233,31 @@ class SimulationLifecycleSupervisor:
 
             self._record_transition(self.STATE_WAKING, "User requested wake; validating checkpoint.")
 
-        # Validate checkpoint existence
-        if not os.path.exists(self.checkpoint_path):
-            # Check for backup
-            if os.path.exists(self.checkpoint_path + ".bak"):
-                self.checkpoint_path = self.checkpoint_path + ".bak"
+        # Validate checkpoint existence without mutating canonical self.checkpoint_path
+        wake_cp_path = self.checkpoint_path
+        if not os.path.exists(wake_cp_path):
+            bak_path = wake_cp_path + ".bak"
+            if os.path.exists(bak_path):
+                wake_cp_path = bak_path
+
+        if os.path.exists(wake_cp_path):
+            ok, err, summary = validate_checkpoint_file(wake_cp_path)
+            if ok:
+                with self.lock:
+                    self.last_checkpoint_manifest = summary
+            else:
+                _logger.warning("Checkpoint validation warning during wake (%s): %s", wake_cp_path, err)
 
         # Notify running ROS 2 nodes via lifecycle topic
         if self.ros_bridge is not None:
             try:
                 self.ros_bridge.send_lifecycle_command("WAKE")
-            except Exception:
-                pass
+            except Exception as exc:
+                _logger.warning("Failed to send WAKE command over ROS bridge: %s", exc)
 
-        # Start child simulation stack if managed mode is active
-        if self.subproc is not None:
-            success = self.start_simulation(headless=headless, checkpoint_file=self.checkpoint_path)
+        # Respawn child simulation stack if managed mode was started
+        if self.managed_mode and (self.subproc is None or self.subproc.poll() is not None):
+            success = self.start_simulation(headless=headless, checkpoint_file=wake_cp_path)
             if not success:
                 return self.get_status()
 
@@ -233,9 +276,10 @@ class SimulationLifecycleSupervisor:
                 except Exception:
                     try:
                         os.killpg(self.pgid, signal.SIGKILL)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        _logger.debug("SIGKILL failed on process group teardown: %s", exc)
             self.subproc = None
+            self.pgid = None
 
     def get_status(self) -> Dict[str, Any]:
         """Compile complete lifecycle status dictionary."""

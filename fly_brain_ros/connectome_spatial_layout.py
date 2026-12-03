@@ -32,17 +32,36 @@ from typing import Dict, List, Any, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from fly_brain_ros.neuron_metadata import (
-    BIOLOGICAL_METADATA,
-    LC4_LEFT, LC4_RIGHT,
-    P9_ODN1_LEFT, P9_ODN1_RIGHT, P9_LEFT, P9_RIGHT,
-    DNA01_LEFT, DNA01_RIGHT, DNA02_LEFT, DNA02_RIGHT,
-    MDN_1, MDN_2, MDN_3, MDN_4,
-    GIANT_FIBER_1, GIANT_FIBER_2,
-    MN9_LEFT, MN9_RIGHT,
-    ADN1_LEFT, ADN1_RIGHT,
-    SUGAR_GRNS, BITTER_GRNS, JO_EV,
-)
+try:
+    from fly_brain_ros.neuron_metadata import (
+        BIOLOGICAL_METADATA,
+        get_neuron_info,
+        LC4_LEFT, LC4_RIGHT,
+        LC4_ALL_LEFT_EXTRA, LC4_ALL_RIGHT_EXTRA,
+        P9_ODN1_LEFT, P9_ODN1_RIGHT, P9_LEFT, P9_RIGHT,
+        DNA01_LEFT, DNA01_RIGHT, DNA02_LEFT, DNA02_RIGHT,
+        MDN_1, MDN_2, MDN_3, MDN_4,
+        GIANT_FIBER_1, GIANT_FIBER_2,
+        MN9_LEFT, MN9_RIGHT,
+        ADN1_LEFT, ADN1_RIGHT,
+        SUGAR_GRNS, BITTER_GRNS, JO_EV,
+        OR56A_AVERSIVE,
+    )
+except ImportError:
+    from neuron_metadata import (
+        BIOLOGICAL_METADATA,
+        get_neuron_info,
+        LC4_LEFT, LC4_RIGHT,
+        LC4_ALL_LEFT_EXTRA, LC4_ALL_RIGHT_EXTRA,
+        P9_ODN1_LEFT, P9_ODN1_RIGHT, P9_LEFT, P9_RIGHT,
+        DNA01_LEFT, DNA01_RIGHT, DNA02_LEFT, DNA02_RIGHT,
+        MDN_1, MDN_2, MDN_3, MDN_4,
+        GIANT_FIBER_1, GIANT_FIBER_2,
+        MN9_LEFT, MN9_RIGHT,
+        ADN1_LEFT, ADN1_RIGHT,
+        SUGAR_GRNS, BITTER_GRNS, JO_EV,
+        OR56A_AVERSIVE,
+    )
 
 # Neuropil definitions
 NEUROPILS = {
@@ -117,65 +136,50 @@ def generate_spatial_atlas(
     # Initialize coordinates [X, Y, Z, NeuropilID]
     coords = np.zeros((N, 4), dtype=np.float32)
 
-    # Use deterministic PRNG seeded with connectome hash
+    # Use deterministic vectorized PRNG seeded with connectome layout seed
     rng = np.random.RandomState(42)
+    r_part = rng.uniform(0.0, 1.0, size=N)
 
-    # 1. Distribute intrinsic neurons across macro-compartments
-    # Optic lobes contain ~60% of all neurons, Central brain ~40%
-    for i in range(N):
-        r_part = rng.uniform(0.0, 1.0)
-        if r_part < 0.28:
-            # Left Optic Lobe: X in [-140, -65], Y in [-40, +45], Z in [-30, +55]
-            neuropil_id = 1
-            x = rng.normal(-100.0, 18.0)
-            y = rng.normal(5.0, 22.0)
-            z = rng.normal(12.0, 20.0)
-        elif r_part < 0.56:
-            # Right Optic Lobe: X in [+65, +140], Y in [-40, +45], Z in [-30, +55]
-            neuropil_id = 2
-            x = rng.normal(+100.0, 18.0)
-            y = rng.normal(5.0, 22.0)
-            z = rng.normal(12.0, 20.0)
-        elif r_part < 0.64:
-            # Central Complex: X in [-22, +22], Y in [-10, +25], Z in [+5, +40]
-            neuropil_id = 3
-            x = rng.normal(0.0, 9.0)
-            y = rng.normal(10.0, 10.0)
-            z = rng.normal(22.0, 8.0)
-        elif r_part < 0.72:
-            # Antennal & Mechanosensory: X in [-35, +35], Y in [+35, +75], Z in [-30, +10]
-            neuropil_id = 4
-            x = rng.normal(0.0, 14.0)
-            y = rng.normal(52.0, 12.0)
-            z = rng.normal(-10.0, 12.0)
-        elif r_part < 0.80:
-            # Subesophageal Zone (SEZ): X in [-40, +40], Y in [+10, +45], Z in [-75, -30]
-            neuropil_id = 5
-            x = rng.normal(0.0, 15.0)
-            y = rng.normal(25.0, 12.0)
-            z = rng.normal(-52.0, 14.0)
-        elif r_part < 0.85:
-            # Descending Tracts: X in [-28, +28], Y in [-55, -15], Z in [-65, -15]
-            neuropil_id = 6
-            x = rng.normal(0.0, 12.0)
-            y = rng.normal(-35.0, 12.0)
-            z = rng.normal(-40.0, 14.0)
-        else:
-            # Central Brain Intrinsic: X in [-60, +60], Y in [-30, +30], Z in [-25, +45]
-            neuropil_id = 7
-            x = rng.normal(0.0, 26.0)
-            y = rng.normal(-2.0, 18.0)
-            z = rng.normal(10.0, 22.0)
+    # 1. Vectorized macro-compartment distribution (~56% optic lobes, ~44% central brain)
+    bins = np.empty(N, dtype=np.int32)
+    bins[r_part < 0.28] = 1
+    bins[(r_part >= 0.28) & (r_part < 0.56)] = 2
+    bins[(r_part >= 0.56) & (r_part < 0.64)] = 3
+    bins[(r_part >= 0.64) & (r_part < 0.72)] = 4
+    bins[(r_part >= 0.72) & (r_part < 0.80)] = 5
+    bins[(r_part >= 0.80) & (r_part < 0.85)] = 6
+    bins[r_part >= 0.85] = 7
 
-        coords[i, 0] = float(np.clip(x, -155.0, 155.0))
-        coords[i, 1] = float(np.clip(y, -105.0, 105.0))
-        coords[i, 2] = float(np.clip(z, -85.0, 85.0))
-        coords[i, 3] = float(neuropil_id)
+    # Center coordinates and spreads per neuropil (id -> (mx, sx, my, sy, mz, sz))
+    specs = {
+        1: (-100.0, 18.0, 5.0, 22.0, 12.0, 20.0),
+        2: (+100.0, 18.0, 5.0, 22.0, 12.0, 20.0),
+        3: (0.0, 9.0, 10.0, 10.0, 22.0, 8.0),
+        4: (0.0, 14.0, 52.0, 12.0, -10.0, 12.0),
+        5: (0.0, 15.0, 25.0, 12.0, -52.0, 14.0),
+        6: (0.0, 12.0, -35.0, 12.0, -40.0, 14.0),
+        7: (0.0, 26.0, -2.0, 18.0, 10.0, 22.0),
+    }
+    x_arr = np.empty(N, dtype=np.float32)
+    y_arr = np.empty(N, dtype=np.float32)
+    z_arr = np.empty(N, dtype=np.float32)
+    for nid, (mx, sx, my, sy, mz, sz) in specs.items():
+        mask = (bins == nid)
+        cnt = int(mask.sum())
+        if cnt > 0:
+            x_arr[mask] = rng.normal(mx, sx, size=cnt)
+            y_arr[mask] = rng.normal(my, sy, size=cnt)
+            z_arr[mask] = rng.normal(mz, sz, size=cnt)
+
+    coords[:, 0] = np.clip(x_arr, -155.0, 155.0)
+    coords[:, 1] = np.clip(y_arr, -105.0, 105.0)
+    coords[:, 2] = np.clip(z_arr, -85.0, 85.0)
+    coords[:, 3] = bins.astype(np.float32)
 
     # 2. Place authenticated biological populations at verified anatomical coordinates
     key_neurons: List[Dict[str, Any]] = []
 
-    def _place(fid: int, x: float, y: float, z: float, nid: int):
+    def _place(fid: int, x: float, y: float, z: float, nid: int, add_key: bool = True):
         fid_s = str(fid)
         idx = fid2idx.get(fid_s)
         if idx is not None:
@@ -183,20 +187,21 @@ def generate_spatial_atlas(
             coords[idx, 1] = y
             coords[idx, 2] = z
             coords[idx, 3] = float(nid)
-        meta = BIOLOGICAL_METADATA.get(fid, {})
-        key_neurons.append({
-            "flywire_id": fid_s,
-            "local_index": idx if idx is not None else -1,
-            "name": meta.get("name", f"Neuron_{fid_s}"),
-            "functional_group": meta.get("functional_group", "Biological"),
-            "hemisphere": meta.get("hemisphere", "Central"),
-            "role": meta.get("role", ""),
-            "neuropil_id": nid,
-            "neuropil_name": NEUROPILS[nid]["name"],
-            "x": round(float(x), 2),
-            "y": round(float(y), 2),
-            "z": round(float(z), 2),
-        })
+        if add_key:
+            meta = get_neuron_info(fid, idx)
+            key_neurons.append({
+                "flywire_id": fid_s,
+                "local_index": idx if idx is not None else -1,
+                "name": meta.get("name", f"Neuron_{fid_s}"),
+                "functional_group": meta.get("functional_group", "Biological"),
+                "hemisphere": meta.get("hemisphere", "Central"),
+                "role": meta.get("role", ""),
+                "neuropil_id": nid,
+                "neuropil_name": NEUROPILS[nid]["name"],
+                "x": round(float(x), 2),
+                "y": round(float(y), 2),
+                "z": round(float(z), 2),
+            })
 
     # Visual Looming Sensory (LC4) in Optic Lobes
     for i, fid in enumerate(LC4_LEFT):
@@ -249,12 +254,43 @@ def generate_spatial_atlas(
         side = -1.0 if (i % 2 == 0) else +1.0
         _place(fid, side * (16.0 + i * 2.0), 58.0 + (i // 2) * 4.0, -12.0 + (i % 2) * 6.0, 4)
 
+    # Extended LC4 Visual Looming (remaining 80 neurons in optic lobes)
+    for i, fid in enumerate(LC4_ALL_LEFT_EXTRA):
+        angle = (i / max(1, len(LC4_ALL_LEFT_EXTRA) - 1)) * 1.4 - 0.7
+        _place(fid, -98.0 + np.sin(angle) * 16.0, 12.0 + np.cos(angle) * 16.0, -5.0 + (i % 10) * 3.0, 1, add_key=False)
+
+    for i, fid in enumerate(LC4_ALL_RIGHT_EXTRA):
+        angle = (i / max(1, len(LC4_ALL_RIGHT_EXTRA) - 1)) * 1.4 - 0.7
+        _place(fid, +98.0 - np.sin(angle) * 16.0, 12.0 + np.cos(angle) * 16.0, -5.0 + (i % 10) * 3.0, 2, add_key=False)
+
+    # Extended Olfactory Aversive Or56a in Antennal Lobe
+    for i, fid in enumerate(OR56A_AVERSIVE):
+        side = -1.0 if (i % 2 == 0) else +1.0
+        _place(fid, side * (10.0 + (i % 6) * 3.5), 48.0 + (i // 6) * 4.0, -8.0 + (i % 4) * 3.0, 4, add_key=False)
+
     # Save cached binary coordinate table if requested
     if output_cache_path:
         os.makedirs(os.path.dirname(os.path.abspath(output_cache_path)), exist_ok=True)
         coords.tofile(output_cache_path)
 
     return coords, key_neurons
+
+
+def load_spatial_neuropil_ids(bin_path: Optional[str] = None, comp_csv_path: Optional[str] = None) -> np.ndarray:
+    """Returns int32 array of anatomical neuropil IDs {1..7} for all 138,639 neurons."""
+    candidates = [
+        bin_path or "",
+        os.environ.get("FLY_BRAIN_SPATIAL_COORDS_BIN", ""),
+        str(Path(__file__).resolve().parents[1] / "data" / "connectome_spatial_coords.bin"),
+        str(Path(__file__).resolve().parents[2] / "fly-brain" / "data" / "connectome_spatial_coords.bin"),
+    ]
+    for cand in candidates:
+        if cand and os.path.exists(cand):
+            arr = np.fromfile(cand, dtype=np.float32)
+            if arr.size == TOTAL_CONNECTOME_NEURONS * 4:
+                return np.rint(arr.reshape(-1, 4)[:, 3]).astype(np.int32)
+    coords, _ = generate_spatial_atlas(comp_csv_path=comp_csv_path)
+    return np.rint(coords[:, 3]).astype(np.int32)
 
 
 if __name__ == "__main__":

@@ -82,6 +82,75 @@ JO_EV = [
     720575940620257345, 720575940620382889, 720575940630834683,
 ]
 
+# Full Shiu et al. (Nature 2024) sensory populations from example.ipynb for broad
+# biological activation (kept separate from the 69 core landmark metadata table).
+LC4_ALL_LEFT_EXTRA = [
+    720575940612093351, 720575940612323025, 720575940612380723, 720575940612498129,
+    720575940612518055, 720575940612968421, 720575940613609484, 720575940613638041,
+    720575940614572742, 720575940614582946, 720575940615053580, 720575940615127227,
+    720575940615232217, 720575940615575007, 720575940616066705, 720575940616713355,
+    720575940617026260, 720575940617348379, 720575940618002644, 720575940618234704,
+    720575940618234715, 720575940618266459, 720575940618267227, 720575940618275520,
+    720575940618312606, 720575940618676440, 720575940618709158, 720575940618723749,
+    720575940619397542, 720575940620314221, 720575940620314612, 720575940620731380,
+    720575940620903551, 720575940621145821, 720575940621522458, 720575940621753579,
+    720575940622330582, 720575940622531767, 720575940622939836, 720575940624111763,
+]
+LC4_ALL_RIGHT_EXTRA = [
+    720575940624790781, 720575940624856762, 720575940625841351, 720575940625845447,
+    720575940625906702, 720575940625932421, 720575940626553596, 720575940626916936,
+    720575940627519107, 720575940628064260, 720575940628081541, 720575940628419527,
+    720575940628518400, 720575940628599895, 720575940628606713, 720575940628699560,
+    720575940628891863, 720575940629753807, 720575940629964591, 720575940630154660,
+    720575940630484495, 720575940630998339, 720575940631032657, 720575940631338271,
+    720575940632475449, 720575940632715234, 720575940632769180, 720575940633013355,
+    720575940633218863, 720575940633580384, 720575940634517856, 720575940635835967,
+    720575940636957006, 720575940638456227, 720575940639817947, 720575940640612480,
+    720575940641213824, 720575940645821316, 720575940649229433, 720575940652611745,
+]
+LC4_ALL_LEFT = LC4_LEFT + LC4_ALL_LEFT_EXTRA
+LC4_ALL_RIGHT = LC4_RIGHT + LC4_ALL_RIGHT_EXTRA
+
+SUGAR_GRNS_ALL = SUGAR_GRNS + [
+    720575940621754367, 720575940633143833, 720575940613601698, 720575940630797113,
+    720575940639198653, 720575940639259967, 720575940624963786, 720575940640649691,
+    720575940610788069, 720575940623172843, 720575940628853239,
+]
+
+BITTER_GRNS_ALL = BITTER_GRNS + [
+    720575940604027168, 720575940619197093, 720575940610259370, 720575940627578156,
+    720575940629481516, 720575940618887217, 720575940614281266, 720575940634859188,
+    720575940645743412, 720575940637742911, 720575940617094208, 720575940629416318,
+    720575940630195909, 720575940615641798, 720575940638312262, 720575940624310345,
+    720575940621778381, 720575940619659861, 720575940629146711, 720575940625750105,
+    720575940610483162, 720575940610481370, 720575940602353632, 720575940610773090,
+    720575940617433830, 720575940628962407, 720575940626287336, 720575940623183083,
+    720575940618025199, 720575940619028208, 720575940621864060, 720575940613061118,
+    720575940621008895,
+]
+
+JO_MECHANOSENSORY_ALL = JO_EV + [
+    720575940632449619, 720575940634020508, 720575940605530302, 720575940607140035,
+    720575940608742409, 720575940615590843, 720575940620410177, 720575940621870618,
+    720575940622344170, 720575940623298559, 720575940626042149, 720575940627379333,
+    720575940630080071, 720575940632128031, 720575940632307527, 720575940634820703,
+    720575940606154370, 720575940605919334, 720575940608884931, 720575940616655989,
+    720575940620543110, 720575940622937528, 720575940624799290, 720575940626565455,
+    720575940627941431, 720575940627977457, 720575940628160617, 720575940629188251,
+    720575940641921421, 720575940615972027, 720575940618941037, 720575940619729835,
+    720575940627282279, 720575940628903247, 720575940604122982, 720575940609486690,
+]
+
+OR56A_AVERSIVE = [
+    720575940659222657, 720575940641403021, 720575940624211470, 720575940616536209,
+    720575940615427734, 720575940628380827, 720575940654069409, 720575940613671330,
+    720575940644590116, 720575940612972328, 720575940627318696, 720575940627805096,
+    720575940632190765, 720575940633031085, 720575940634955188, 720575940621106102,
+    720575940615923131, 720575940608928324, 720575940631467591, 720575940622553420,
+]
+
+EXTENDED_METADATA: Dict[int, Dict[str, Any]] = {}
+
 
 # Master Dictionary of Biological Metadata
 BIOLOGICAL_METADATA: Dict[Any, Dict[str, Any]] = {}
@@ -172,6 +241,39 @@ for i, fid in enumerate(JO_EV):
     _register(fid, f"JO_EV_{i+1:02d}", "Mechanosensory", "Antenna", "Johnston's Organ vibrational/wind displacement sensory neuron")
 
 
+def _register_extended(fid: int, name: str, functional_group: str, hemisphere: str, role: str):
+    if fid in BIOLOGICAL_METADATA:
+        return
+    record = {
+        "flywire_id": str(fid),
+        "name": name,
+        "functional_group": functional_group,
+        "hemisphere": hemisphere,
+        "role": role,
+    }
+    EXTENDED_METADATA[fid] = record
+    BIOLOGICAL_NAME_MAP.setdefault(name.lower(), fid)
+
+
+for i, fid in enumerate(LC4_ALL_LEFT_EXTRA):
+    _register_extended(fid, f"LC4_left_{i+13:02d}", "Visual Looming Sensory", "Left", "Lobula Columellar left visual field expansion detector")
+
+for i, fid in enumerate(LC4_ALL_RIGHT_EXTRA):
+    _register_extended(fid, f"LC4_right_{i+13:02d}", "Visual Looming Sensory", "Right", "Lobula Columellar right visual field expansion detector")
+
+for i, fid in enumerate(SUGAR_GRNS_ALL):
+    _register_extended(fid, f"Sugar_GRN_{i+1:02d}", "Gustatory Sensory", "Labellum", "Appetitive sucrose gustatory receptor neuron")
+
+for i, fid in enumerate(BITTER_GRNS_ALL):
+    _register_extended(fid, f"Bitter_GRN_{i+1:02d}", "Gustatory Sensory", "Labellum", "Aversive bitter/toxic tastant receptor neuron")
+
+for i, fid in enumerate(JO_MECHANOSENSORY_ALL):
+    _register_extended(fid, f"JO_Mech_{i+1:02d}", "Mechanosensory", "Antenna", "Johnston's Organ antennal proprioceptive/wind receptor")
+
+for i, fid in enumerate(OR56A_AVERSIVE):
+    _register_extended(fid, f"Or56a_{i+1:02d}", "Olfactory Sensory", "Antenna", "Aversive geosmin/hazard olfactory receptor neuron")
+
+
 def get_neuron_info(flywire_id: Any, local_index: Optional[int] = None) -> Dict[str, Any]:
     """Retrieve biological metadata for a FlyWire ID, falling back to connectome index."""
     fid_str = str(flywire_id).strip()
@@ -189,6 +291,13 @@ def get_neuron_info(flywire_id: Any, local_index: Optional[int] = None) -> Dict[
 
     if fid_int is not None and fid_int in BIOLOGICAL_METADATA:
         info = dict(BIOLOGICAL_METADATA[fid_int])
+        info["flywire_id"] = str(info["flywire_id"])
+        if local_index is not None:
+            info["local_index"] = int(local_index)
+        return info
+
+    if fid_int is not None and fid_int in EXTENDED_METADATA:
+        info = dict(EXTENDED_METADATA[fid_int])
         info["flywire_id"] = str(info["flywire_id"])
         if local_index is not None:
             info["local_index"] = int(local_index)
@@ -221,55 +330,60 @@ def query_neuron_connections(
     presynaptic_list: List[Dict[str, Any]] = []
     postsynaptic_list: List[Dict[str, Any]] = []
 
-    # 1. Incoming presynaptic connections from weights_csr
-    # weights_csr[local_idx, :] contains presynaptic neurons that project to local_idx
-    row_ptr_in = weights_csr.crow_indices()
-    col_idx_in = weights_csr.col_indices()
-    values_in = weights_csr.values()
+    if weights_csr is None or outgoing_csr is None:
+        return presynaptic_list, postsynaptic_list, 0, 0
 
-    start_in = int(row_ptr_in[local_idx].item())
-    end_in = int(row_ptr_in[local_idx + 1].item())
-    total_pre = end_in - start_in
+    num_rows = int(weights_csr.shape[0])
+    if local_idx < 0 or local_idx >= num_rows:
+        return presynaptic_list, postsynaptic_list, 0, 0
 
-    if total_pre > 0:
-        pre_cols = col_idx_in[start_in:end_in].tolist()
-        pre_vals = values_in[start_in:end_in].tolist()
-        # Sort by absolute weight magnitude
-        paired = sorted(zip(pre_cols, pre_vals), key=lambda x: abs(x[1]), reverse=True)[:max_top]
-        for pre_c, w in paired:
-            pre_fid = i2flyid.get(pre_c, pre_c)
-            meta = get_neuron_info(pre_fid, pre_c)
-            presynaptic_list.append({
-                "local_index": int(pre_c),
-                "flywire_id": str(pre_fid),
-                "name": meta["name"],
-                "group": meta["functional_group"],
-                "weight": round(float(w), 4),
-            })
+    with torch.no_grad():
+        # 1. Incoming presynaptic connections from weights_csr
+        row_ptr_in = weights_csr.crow_indices()
+        col_idx_in = weights_csr.col_indices()
+        values_in = weights_csr.values()
 
-    # 2. Outgoing postsynaptic connections from outgoing_csr
-    # outgoing_csr[local_idx, :] contains postsynaptic neurons that local_idx projects to
-    row_ptr_out = outgoing_csr.crow_indices()
-    col_idx_out = outgoing_csr.col_indices()
-    values_out = outgoing_csr.values()
+        start_in = int(row_ptr_in[local_idx].item())
+        end_in = int(row_ptr_in[local_idx + 1].item())
+        total_pre = end_in - start_in
 
-    start_out = int(row_ptr_out[local_idx].item())
-    end_out = int(row_ptr_out[local_idx + 1].item())
-    total_post = end_out - start_out
+        if total_pre > 0:
+            pre_cols = col_idx_in[start_in:end_in].tolist()
+            pre_vals = values_in[start_in:end_in].tolist()
+            paired = sorted(zip(pre_cols, pre_vals), key=lambda x: abs(x[1]), reverse=True)[:max_top]
+            for pre_c, w in paired:
+                pre_fid = i2flyid.get(pre_c, pre_c)
+                meta = get_neuron_info(pre_fid, pre_c)
+                presynaptic_list.append({
+                    "local_index": int(pre_c),
+                    "flywire_id": str(pre_fid),
+                    "name": meta["name"],
+                    "group": meta["functional_group"],
+                    "weight": round(float(w), 4),
+                })
 
-    if total_post > 0:
-        post_cols = col_idx_out[start_out:end_out].tolist()
-        post_vals = values_out[start_out:end_out].tolist()
-        paired = sorted(zip(post_cols, post_vals), key=lambda x: abs(x[1]), reverse=True)[:max_top]
-        for post_c, w in paired:
-            post_fid = i2flyid.get(post_c, post_c)
-            meta = get_neuron_info(post_fid, post_c)
-            postsynaptic_list.append({
-                "local_index": int(post_c),
-                "flywire_id": str(post_fid),
-                "name": meta["name"],
-                "group": meta["functional_group"],
-                "weight": round(float(w), 4),
-            })
+        # 2. Outgoing postsynaptic connections from outgoing_csr
+        row_ptr_out = outgoing_csr.crow_indices()
+        col_idx_out = outgoing_csr.col_indices()
+        values_out = outgoing_csr.values()
+
+        start_out = int(row_ptr_out[local_idx].item())
+        end_out = int(row_ptr_out[local_idx + 1].item())
+        total_post = end_out - start_out
+
+        if total_post > 0:
+            post_cols = col_idx_out[start_out:end_out].tolist()
+            post_vals = values_out[start_out:end_out].tolist()
+            paired = sorted(zip(post_cols, post_vals), key=lambda x: abs(x[1]), reverse=True)[:max_top]
+            for post_c, w in paired:
+                post_fid = i2flyid.get(post_c, post_c)
+                meta = get_neuron_info(post_fid, post_c)
+                postsynaptic_list.append({
+                    "local_index": int(post_c),
+                    "flywire_id": str(post_fid),
+                    "name": meta["name"],
+                    "group": meta["functional_group"],
+                    "weight": round(float(w), 4),
+                })
 
     return presynaptic_list, postsynaptic_list, total_pre, total_post

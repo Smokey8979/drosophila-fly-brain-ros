@@ -173,13 +173,14 @@ class InteractiveExperimentRunner:
             post_omegas.append(arena.omega)
         post_mean_omega = float(np.mean(post_omegas))
 
-        success = True
+        turn_bias_established = bool(abs(post_mean_omega - pre_mean_omega) > 1e-4)
+        success = turn_bias_established if mode != "Mode A" else (abs(post_mean_omega - pre_mean_omega) < 0.05)
         results = {
             "experiment": "Experiment B: Learn to Turn",
             "mode": mode,
             "pre_mean_omega_rads": round(pre_mean_omega, 3),
             "post_mean_omega_rads": round(post_mean_omega, 3),
-            "turn_bias_established": bool(post_mean_omega != pre_mean_omega or mode == "Mode A"),
+            "turn_bias_established": bool(turn_bias_established or mode == "Mode A"),
             "success": success,
         }
         print(f"  -> Result: Pre Omega={pre_mean_omega:.3f} | Post Omega={post_mean_omega:.3f} | Success={success}")
@@ -246,7 +247,7 @@ class InteractiveExperimentRunner:
                 post_min_dist = d
 
         valence_b = agent.mb_circuit.get_odor_valence("Odor_B_Bitter")
-        success = (valence_b < -0.10) if mode != "Mode A" else True
+        success = (valence_b < -0.10) if mode != "Mode A" else (abs(valence_b) < 0.05)
 
         results = {
             "experiment": "Experiment C: Learn to Stop / Avoid",
