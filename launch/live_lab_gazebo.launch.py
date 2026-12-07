@@ -32,13 +32,21 @@ def get_package_share_dir(package_name: str) -> str:
 
 def generate_launch_description():
     pkg_dir = get_package_share_dir("fly_brain_ros")
-    world_file = os.path.join(pkg_dir, "worlds", "learning_lab_arena.world")
+    arena_world_file = os.path.join(pkg_dir, "worlds", "learning_lab_arena.world")
+    real_world_file = os.path.join(pkg_dir, "worlds", "real_world_neighborhood.world")
     model_sdf = os.path.join(pkg_dir, "models", "four_wheel_fly_robot", "model.sdf")
     config_file = os.path.join(pkg_dir, "config", "fly_brain_params.yaml")
 
     # Launch configuration arguments
     use_sim_time = LaunchConfiguration("use_sim_time", default="true")
     headless = LaunchConfiguration("headless", default="false")
+    world = LaunchConfiguration("world", default="learning_lab")
+
+    declare_world = DeclareLaunchArgument(
+        "world",
+        default_value="learning_lab",
+        description="Gazebo world preset: 'learning_lab' or 'real_world'",
+    )
 
     declare_use_sim_time = DeclareLaunchArgument(
         "use_sim_time",
@@ -52,9 +60,11 @@ def generate_launch_description():
     )
 
     # 1. Start Gazebo Fortress Simulator via ros_gz_sim
-    headless = LaunchConfiguration("headless", default="false")
+    selected_world = PythonExpression([
+        "'", real_world_file, "' if '", world, "' == 'real_world' else '", arena_world_file, "'"
+    ])
     gz_args = PythonExpression([
-        "'-r -s ' + '", world_file, "' if '", headless, "' == 'true' else '-r ' + '", world_file, "'"
+        "'-r -s ' + '", selected_world, "' if '", headless, "' == 'true' else '-r ' + '", selected_world, "'"
     ])
     gz_sim = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
@@ -111,6 +121,7 @@ def generate_launch_description():
     return LaunchDescription([
         declare_use_sim_time,
         declare_headless,
+        declare_world,
         gz_sim,
         spawn_robot,
         bridge,

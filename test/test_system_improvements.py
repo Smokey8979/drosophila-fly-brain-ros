@@ -356,6 +356,16 @@ class TestSecondEyesAndSynapticGrowth(unittest.TestCase):
         cam_resp = client.get("/api/camera/fly_eye.jpg")
         self.assertIn(cam_resp.status_code, (200, 204))
 
+    def test_06_real_world_neighborhood_world_exists_and_valid_sdf(self):
+        world_path = pkg_root / "worlds" / "real_world_neighborhood.world"
+        self.assertTrue(world_path.exists())
+        txt = world_path.read_text(encoding="utf-8")
+        self.assertIn('<sdf version="1.8">', txt)
+        self.assertIn("9.80665", txt)
+        self.assertIn("House 1", txt)
+        self.assertIn("road_north_south", txt)
+        self.assertIn("pedestrian_crossing", txt)
+
 
 if __name__ == "__main__":
     unittest.main()

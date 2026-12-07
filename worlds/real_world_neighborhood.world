@@ -1,0 +1,249 @@
+<?xml version="1.0" ?>
+<sdf version="1.8">
+  <world name="real_world_neighborhood">
+    <!-- Gazebo Fortress Physics, User Commands, Scene Broadcaster, Sensors & IMU -->
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+    <gravity>0 0 -9.80665</gravity>
+    <magnetic_field>5.56e-06 2.29e-05 -4.23e-05</magnetic_field>
+    <atmosphere type="adiabatic"/>
+
+    <plugin
+      filename="ignition-gazebo-physics-system"
+      name="ignition::gazebo::systems::Physics">
+    </plugin>
+    <plugin
+      filename="ignition-gazebo-user-commands-system"
+      name="ignition::gazebo::systems::UserCommands">
+    </plugin>
+    <plugin
+      filename="ignition-gazebo-scene-broadcaster-system"
+      name="ignition::gazebo::systems::SceneBroadcaster">
+    </plugin>
+    <plugin
+      filename="ignition-gazebo-sensors-system"
+      name="ignition::gazebo::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin
+      filename="ignition-gazebo-imu-system"
+      name="ignition::gazebo::systems::Imu">
+    </plugin>
+
+    <!-- Atmospheric Sky & Daylight -->
+    <scene>
+      <ambient>0.50 0.52 0.55 1.0</ambient>
+      <background>0.55 0.75 0.95 1.0</background>
+      <shadows>true</shadows>
+      <sky>
+        <clouds>
+          <speed>0.8</speed>
+        </clouds>
+      </sky>
+    </scene>
+
+    <light type="directional" name="sun">
+      <cast_shadows>true</cast_shadows>
+      <pose>0 0 30 0 0 0</pose>
+      <diffuse>0.95 0.92 0.85 1</diffuse>
+      <specular>0.35 0.35 0.30 1</specular>
+      <attenuation>
+        <range>1000</range>
+        <constant>0.9</constant>
+        <linear>0.01</linear>
+        <quadratic>0.001</quadratic>
+      </attenuation>
+      <direction>-0.45 0.25 -0.85</direction>
+    </light>
+
+    <!-- Earth / Grassy Land Ground Plane -->
+    <model name="land_ground">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>140 140</size>
+            </plane>
+          </geometry>
+          <surface>
+            <friction>
+              <ode><mu>1.0</mu><mu2>0.8</mu2></ode>
+            </friction>
+          </surface>
+        </collision>
+        <visual name="visual">
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>140 140</size>
+            </plane>
+          </geometry>
+          <material>
+            <ambient>0.22 0.38 0.16 1.0</ambient>
+            <diffuse>0.28 0.48 0.20 1.0</diffuse>
+            <specular>0.05 0.05 0.05 1.0</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Main North-South Two-Lane Asphalt Road -->
+    <model name="road_north_south">
+      <static>true</static>
+      <pose>0 0 0.005 0 0 0</pose>
+      <link name="link">
+        <collision name="col">
+          <geometry><box><size>7.0 90.0 0.01</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>0.9</mu2></ode></friction></surface>
+        </collision>
+        <visual name="vis">
+          <geometry><box><size>7.0 90.0 0.01</size></box></geometry>
+          <material>
+            <ambient>0.14 0.15 0.17 1.0</ambient>
+            <diffuse>0.18 0.19 0.21 1.0</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- East-West Crossroad -->
+    <model name="road_east_west">
+      <static>true</static>
+      <pose>0 6.0 0.006 0 0 0</pose>
+      <link name="link">
+        <collision name="col">
+          <geometry><box><size>90.0 7.0 0.01</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>0.9</mu2></ode></friction></surface>
+        </collision>
+        <visual name="vis">
+          <geometry><box><size>90.0 7.0 0.01</size></box></geometry>
+          <material>
+            <ambient>0.14 0.15 0.17 1.0</ambient>
+            <diffuse>0.18 0.19 0.21 1.0</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Road Lane Markings (Yellow Center Lines & Crosswalk Zebra Stripes) -->
+    <model name="road_markings">
+      <static>true</static>
+      <link name="link">
+        <visual name="center_s1"><pose>0 -12 0.012 0 0 0</pose><geometry><box><size>0.14 4.0 0.004</size></box></geometry><material><ambient>0.95 0.78 0.1 1</ambient><diffuse>0.95 0.78 0.1 1</diffuse></material></visual>
+        <visual name="center_s2"><pose>0 -4 0.012 0 0 0</pose><geometry><box><size>0.14 4.0 0.004</size></box></geometry><material><ambient>0.95 0.78 0.1 1</ambient><diffuse>0.95 0.78 0.1 1</diffuse></material></visual>
+        <visual name="center_n1"><pose>0 14 0.012 0 0 0</pose><geometry><box><size>0.14 4.0 0.004</size></box></geometry><material><ambient>0.95 0.78 0.1 1</ambient><diffuse>0.95 0.78 0.1 1</diffuse></material></visual>
+        <visual name="center_n2"><pose>0 22 0.012 0 0 0</pose><geometry><box><size>0.14 4.0 0.004</size></box></geometry><material><ambient>0.95 0.78 0.1 1</ambient><diffuse>0.95 0.78 0.1 1</diffuse></material></visual>
+        <visual name="cw1"><pose>-2.4 1.6 0.013 0 0 0</pose><geometry><box><size>0.55 2.0 0.004</size></box></geometry><material><ambient>0.95 0.95 0.95 1</ambient><diffuse>0.95 0.95 0.95 1</diffuse></material></visual>
+        <visual name="cw2"><pose>-1.2 1.6 0.013 0 0 0</pose><geometry><box><size>0.55 2.0 0.004</size></box></geometry><material><ambient>0.95 0.95 0.95 1</ambient><diffuse>0.95 0.95 0.95 1</diffuse></material></visual>
+        <visual name="cw3"><pose>0.0 1.6 0.013 0 0 0</pose><geometry><box><size>0.55 2.0 0.004</size></box></geometry><material><ambient>0.95 0.95 0.95 1</ambient><diffuse>0.95 0.95 0.95 1</diffuse></material></visual>
+        <visual name="cw4"><pose>1.2 1.6 0.013 0 0 0</pose><geometry><box><size>0.55 2.0 0.004</size></box></geometry><material><ambient>0.95 0.95 0.95 1</ambient><diffuse>0.95 0.95 0.95 1</diffuse></material></visual>
+        <visual name="cw5"><pose>2.4 1.6 0.013 0 0 0</pose><geometry><box><size>0.55 2.0 0.004</size></box></geometry><material><ambient>0.95 0.95 0.95 1</ambient><diffuse>0.95 0.95 0.95 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <!-- Raised Concrete Sidewalks (West & East Curbs) -->
+    <model name="sidewalk_west_south">
+      <static>true</static>
+      <pose>-4.6 -14.0 0.05 0 0 0</pose>
+      <link name="link">
+        <collision name="col"><geometry><box><size>2.2 33.0 0.10</size></box></geometry></collision>
+        <visual name="vis"><geometry><box><size>2.2 33.0 0.10</size></box></geometry><material><ambient>0.62 0.62 0.60 1</ambient><diffuse>0.68 0.68 0.66 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="sidewalk_east_south">
+      <static>true</static>
+      <pose>4.6 -14.0 0.05 0 0 0</pose>
+      <link name="link">
+        <collision name="col"><geometry><box><size>2.2 33.0 0.10</size></box></geometry></collision>
+        <visual name="vis"><geometry><box><size>2.2 33.0 0.10</size></box></geometry><material><ambient>0.62 0.62 0.60 1</ambient><diffuse>0.68 0.68 0.66 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="sidewalk_west_north">
+      <static>true</static>
+      <pose>-4.6 26.0 0.05 0 0 0</pose>
+      <link name="link">
+        <collision name="col"><geometry><box><size>2.2 33.0 0.10</size></box></geometry></collision>
+        <visual name="vis"><geometry><box><size>2.2 33.0 0.10</size></box></geometry><material><ambient>0.62 0.62 0.60 1</ambient><diffuse>0.68 0.68 0.66 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="sidewalk_east_north">
+      <static>true</static>
+      <pose>4.6 26.0 0.05 0 0 0</pose>
+      <link name="link">
+        <collision name="col"><geometry><box><size>2.2 33.0 0.10</size></box></geometry></collision>
+        <visual name="vis"><geometry><box><size>2.2 33.0 0.10</size></box></geometry><material><ambient>0.62 0.62 0.60 1</ambient><diffuse>0.68 0.68 0.66 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <!-- Houses Along the Neighborhood Street -->
+    <include>
+      <name>house_west_1</name>
+      <pose>-14.5 -8.0 0 0 0 1.5708</pose>
+      <uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/House 1</uri>
+    </include>
+    <include>
+      <name>house_east_1</name>
+      <pose>14.5 -8.0 0 0 0 -1.5708</pose>
+      <uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/House 2</uri>
+    </include>
+    <include>
+      <name>house_west_2</name>
+      <pose>-15.0 18.0 0 0 0 1.5708</pose>
+      <uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/House 3</uri>
+    </include>
+    <include>
+      <name>house_east_2</name>
+      <pose>15.0 18.0 0 0 0 -1.5708</pose>
+      <uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/House 1</uri>
+    </include>
+
+    <!-- Trees & Streetlights -->
+    <include><name>oak_sw</name><pose>-7.5 -2.0 0 0 0 0</pose><uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/Oak tree</uri></include>
+    <include><name>oak_ne</name><pose>7.5 14.0 0 0 0 0.8</pose><uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/Oak tree</uri></include>
+    <include><name>pine_nw</name><pose>-7.8 14.5 0 0 0 0</pose><uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/Pine Tree</uri></include>
+    <include><name>pine_se</name><pose>8.0 -14.0 0 0 0 1.2</pose><uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/Pine Tree</uri></include>
+
+    <include><name>lamp_sw</name><pose>-4.0 -2.5 0.1 0 0 0</pose><uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/Lamp Post</uri></include>
+    <include><name>lamp_se</name><pose>4.0 -2.5 0.1 0 0 3.1416</pose><uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/Lamp Post</uri></include>
+    <include><name>lamp_nw</name><pose>-4.0 12.0 0.1 0 0 0</pose><uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/Lamp Post</uri></include>
+    <include><name>lamp_ne</name><pose>4.0 12.0 0.1 0 0 3.1416</pose><uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/Lamp Post</uri></include>
+
+    <!-- Parked Cars & Street Props -->
+    <include><name>car_hatchback_red</name><pose>2.3 0.0 0 0 0 1.5708</pose><uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/Hatchback red</uri></include>
+    <include><name>car_pickup_west</name><pose>-2.3 12.5 0 0 0 -1.5708</pose><uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/Pickup</uri></include>
+    <include><name>yard_table</name><pose>7.0 -3.5 0 0 0 0</pose><uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/Cafe table</uri></include>
+    <include><name>yard_chair</name><pose>7.0 -2.6 0 0 0 3.14</pose><uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/Chair</uri></include>
+
+    <!-- People: Standing Pedestrians & Animated Walking Actor -->
+    <include><name>person_standing_east</name><pose>4.4 -1.0 0.1 0 0 -1.8</pose><uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/Standing person</uri></include>
+    <include><name>person_female_west</name><pose>-4.4 0.5 0.1 0 0 0.4</pose><uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/Casual female</uri></include>
+
+    <actor name="pedestrian_crossing">
+      <pose>-3.5 2.0 0.0 0 0 0</pose>
+      <skin>
+        <filename>https://fuel.gazebosim.org/1.0/Mingfei/models/actor/tip/files/meshes/walk.dae</filename>
+        <scale>1.0</scale>
+      </skin>
+      <animation name="walk">
+        <filename>https://fuel.gazebosim.org/1.0/Mingfei/models/actor/tip/files/meshes/walk.dae</filename>
+        <interpolate_x>true</interpolate_x>
+      </animation>
+      <script>
+        <loop>true</loop>
+        <delay_start>0.0</delay_start>
+        <auto_start>true</auto_start>
+        <trajectory id="0" type="walk">
+          <waypoint><time>0</time><pose>-3.5 2.0 0 0 0 0</pose></waypoint>
+          <waypoint><time>6</time><pose>3.5 2.0 0 0 0 0</pose></waypoint>
+          <waypoint><time>7</time><pose>3.5 2.0 0 0 0 3.1416</pose></waypoint>
+          <waypoint><time>13</time><pose>-3.5 2.0 0 0 0 3.1416</pose></waypoint>
+          <waypoint><time>14</time><pose>-3.5 2.0 0 0 0 0</pose></waypoint>
+        </trajectory>
+      </script>
+    </actor>
+  </world>
+</sdf>
