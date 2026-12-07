@@ -149,6 +149,43 @@ OR56A_AVERSIVE = [
     720575940615923131, 720575940608928324, 720575940631467591, 720575940622553420,
 ]
 
+# Graph-mined FlyWire v783 populations directly presynaptic/postsynaptic to landmarks
+# Top presynaptic optic-lobe / visual motion inputs to LC4_ALL_LEFT and LC4_ALL_RIGHT
+VISUAL_MOTION_UPSTREAM_LEFT = [
+    720575940615310604, 720575940625952755, 720575940627497244, 720575940627800728,
+    720575940628307026, 720575940629513222, 720575940629863424, 720575940629687824,
+    720575940625778428, 720575940601712649,
+]
+VISUAL_MOTION_UPSTREAM_RIGHT = [
+    720575940627497244, 720575940615310604, 720575940627800728, 720575940625952755,
+    720575940628307026, 720575940629823531, 720575940601712649, 720575940632569145,
+    720575940625778428, 720575940629687824,
+]
+
+# Top asymmetric premotor / Central Complex inputs to DNa01/02 steering neurons
+VISUAL_APPROACH_PREMOTOR_LEFT = [
+    720575940618058048, 720575940611633010, 720575940614403178, 720575940630085583,
+    720575940620686964, 720575940625447994, 720575940633556644, 720575940622324991,
+    720575940633565536, 720575940620297819,
+]
+VISUAL_APPROACH_PREMOTOR_RIGHT = [
+    720575940623533749, 720575940620918789, 720575940643118733, 720575940611385806,
+    720575940609097429, 720575940604165856, 720575940614909506, 720575940608144732,
+    720575940622281904, 720575940626818085,
+]
+
+# Top 1-hop postsynaptic targets of Sugar_GRN (appetitive PAM pathway) and Bitter/Or56a (aversive PPL1 pathway)
+APPETITIVE_PAM_PATHWAY = [
+    720575940629888530, 720575940622695448, 720575940620874757, 720575940627383685,
+    720575940626191306, 720575940655014049, 720575940619973712, 720575940614763666,
+    720575940638103349, 720575940632648612,
+]
+AVERSIVE_PPL1_PATHWAY = [
+    720575940614635175, 720575940620553094, 720575940624600840, 720575940626826288,
+    720575940638557312, 720575940623381286, 720575940621818790, 720575940623154712,
+    720575940637742150, 720575940628683063,
+]
+
 EXTENDED_METADATA: Dict[int, Dict[str, Any]] = {}
 
 
@@ -272,6 +309,24 @@ for i, fid in enumerate(JO_MECHANOSENSORY_ALL):
 
 for i, fid in enumerate(OR56A_AVERSIVE):
     _register_extended(fid, f"Or56a_{i+1:02d}", "Olfactory Sensory", "Antenna", "Aversive geosmin/hazard olfactory receptor neuron")
+
+for i, fid in enumerate(VISUAL_MOTION_UPSTREAM_LEFT):
+    _register_extended(fid, f"OpticMotion_L_{i+1:02d}", "Optic Lobe Motion", "Left", "Presynaptic optic-lobe input to LC4 looming detectors")
+
+for i, fid in enumerate(VISUAL_MOTION_UPSTREAM_RIGHT):
+    _register_extended(fid, f"OpticMotion_R_{i+1:02d}", "Optic Lobe Motion", "Right", "Presynaptic optic-lobe input to LC4 looming detectors")
+
+for i, fid in enumerate(VISUAL_APPROACH_PREMOTOR_LEFT):
+    _register_extended(fid, f"Premotor_DNa_L_{i+1:02d}", "Premotor Steering", "Left", "Upstream Central Complex / visual input to left DNa01/02")
+
+for i, fid in enumerate(VISUAL_APPROACH_PREMOTOR_RIGHT):
+    _register_extended(fid, f"Premotor_DNa_R_{i+1:02d}", "Premotor Steering", "Right", "Upstream Central Complex / visual input to right DNa01/02")
+
+for i, fid in enumerate(APPETITIVE_PAM_PATHWAY):
+    _register_extended(fid, f"PAM_Relay_{i+1:02d}", "Appetitive Neuromodulation", "SEZ/MB", "First-order relay downstream of Sugar GRNs")
+
+for i, fid in enumerate(AVERSIVE_PPL1_PATHWAY):
+    _register_extended(fid, f"PPL1_Relay_{i+1:02d}", "Aversive Neuromodulation", "SEZ/MB", "First-order relay downstream of Bitter GRNs")
 
 
 def get_neuron_info(flywire_id: Any, local_index: Optional[int] = None) -> Dict[str, Any]:

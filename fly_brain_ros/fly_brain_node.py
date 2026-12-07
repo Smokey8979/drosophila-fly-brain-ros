@@ -21,6 +21,7 @@ import queue
 import sys
 import threading
 import time as _wall_time
+import numpy as np
 from typing import Dict, Any, List, Optional, Tuple
 from pathlib import Path
 from time import perf_counter as time
@@ -32,7 +33,7 @@ try:
     import rclpy
     from rclpy.node import Node
     from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
-    from sensor_msgs.msg import LaserScan
+    from sensor_msgs.msg import Image, Imu, LaserScan
     from geometry_msgs.msg import Twist
     from std_msgs.msg import Bool, String
     HAVE_RCLPY = True
@@ -129,6 +130,22 @@ except ImportError:
         def __init__(self):
             self.data = False
 
+    class Image:
+        def __init__(self):
+            self.height = 0
+            self.width = 0
+            self.encoding = "rgb8"
+            self.data = b""
+
+    class Imu:
+        def __init__(self):
+            class _V3:
+                def __init__(self):
+                    self.x = 0.0
+                    self.y = 0.0
+                    self.z = 0.0
+            self.angular_velocity = _V3()
+
 import collections
 import hashlib
 import shutil
@@ -144,7 +161,10 @@ from fly_brain_ros.motor_decoder import MotorDecoder
 from fly_brain_ros.safety_supervisor import SafetySupervisor
 from fly_brain_ros.learning_subsystem import ConnectomeLearner, EpisodicMemory
 from fly_brain_ros.internal_state import InternalStateManager
+from fly_brain_ros.vision_processor import CompoundEyeVisionProcessor
 from fly_brain_ros.neuron_metadata import (
+    APPETITIVE_PAM_PATHWAY,
+    AVERSIVE_PPL1_PATHWAY,
     BIOLOGICAL_METADATA,
     BITTER_GRNS_ALL,
     JO_MECHANOSENSORY_ALL,
@@ -154,9 +174,21 @@ from fly_brain_ros.neuron_metadata import (
     P9_LEFT,
     P9_RIGHT,
     SUGAR_GRNS_ALL,
+    VISUAL_APPROACH_PREMOTOR_LEFT,
+    VISUAL_APPROACH_PREMOTOR_RIGHT,
+    VISUAL_MOTION_UPSTREAM_LEFT,
+    VISUAL_MOTION_UPSTREAM_RIGHT,
     get_neuron_info,
     query_neuron_connections,
 )
+try:
+    from virtual_world.visual_circuit import VisualLoomingCircuit
+    from virtual_world.central_complex import CentralComplexCompass
+    from virtual_world.plasticity import MushroomBodyCircuit
+except ImportError:
+    VisualLoomingCircuit = None
+    CentralComplexCompass = None
+    MushroomBodyCircuit = None
 from fly_brain_ros.checkpoint_config import (
     get_canonical_checkpoint_path,
     validate_checkpoint_file,
@@ -286,6 +318,15 @@ class FlyBrainControllerPipeline:
         self.learner = ConnectomeLearner()
         # Simulated Internal State & Self-Monitoring Manager
         self.internal_state = InternalStateManager(dt=0.10, safe_distance=safe_dist)
+        # Promoted Bio-Inspired Circuits & Compound-Eye Vision ("Second Eyes")
+        self.vision_processor = CompoundEyeVisionProcessor()
+        self.visual_circuit = VisualLoomingCircuit() if VisualLoomingCircuit else None
+        self.compass = CentralComplexCompass() if CentralComplexCompass else None
+        self.mb_circuit = MushroomBodyCircuit(seed=42) if MushroomBodyCircuit else None
+        self.latest_visual_features: Dict[str, Any] = self.vision_processor.get_latest_features()
+        self.last_optic_lobe_state: Dict[str, Any] = {"lc4_left": 0.0, "lc4_right": 0.0, "escape_steer_bias": 0.0, "fwd_suppression": 0.0}
+        self.last_compass_state: Dict[str, Any] = {"internal_heading": 1.571, "epg_rates": [0.0] * 16}
+        self._last_imu_time: float = 0.0
         # Bounded Time-Correlated Sensory-to-Motor Timeline
         self.timeline = collections.deque(maxlen=120)
         self.last_modulated_vx = 0.0
@@ -308,6 +349,12 @@ class FlyBrainControllerPipeline:
             + list(SUGAR_GRNS_ALL)
             + list(BITTER_GRNS_ALL)
             + list(OR56A_AVERSIVE)
+            + list(VISUAL_MOTION_UPSTREAM_LEFT)
+            + list(VISUAL_MOTION_UPSTREAM_RIGHT)
+            + list(VISUAL_APPROACH_PREMOTOR_LEFT)
+            + list(VISUAL_APPROACH_PREMOTOR_RIGHT)
+            + list(APPETITIVE_PAM_PATHWAY)
+            + list(AVERSIVE_PPL1_PATHWAY)
         )
         init_time = self.engine.initialize(
             exc_flywire_ids=exc_ids,
@@ -321,6 +368,30 @@ class FlyBrainControllerPipeline:
         self.worker_thread.start()
         return init_time
 
+    def handle_camera_frame(self, rgb_frame: np.ndarray) -> Dict[str, Any]:
+        """Process a forward compound-eye RGB camera frame into optic-lobe features."""
+        feat = self.vision_processor.process_rgb_frame(rgb_frame)
+        with self._state_lock:
+            self.latest_visual_features = feat
+        return feat
+
+    def handle_imu(self, angular_vel_z: float):
+        """Update Central Complex E-PG compass ring attractor from IMU gyro angular rate."""
+        if self.compass is None:
+            return
+        now = time()
+        dt = min(0.2, max(0.005, now - self._last_imu_time)) if self._last_imu_time > 0.0 else 0.02
+        self._last_imu_time = now
+        with self._state_lock:
+            vf = dict(self.latest_visual_features)
+            cue_ang = vf.get("green_azimuth_rad") if vf.get("blue_center", 0.0) < 0.1 else 0.0
+            comp_out = self.compass.step(omega=float(angular_vel_z), dt=dt, visual_cue_angle=cue_ang)
+            epg = comp_out.get("epg_rates")
+            self.last_compass_state = {
+                "internal_heading": round(float(comp_out.get("internal_heading", 0.0)), 3),
+                "epg_rates": [round(float(x), 3) for x in (epg.tolist() if hasattr(epg, "tolist") else epg)],
+            }
+
     def stop(self):
         """Clean shutdown of brain worker thread."""
         self.running = False
@@ -332,7 +403,7 @@ class FlyBrainControllerPipeline:
         """Returns True if the background neural worker thread is active and running."""
         return self.running and (self.worker_thread is not None) and self.worker_thread.is_alive()
 
-    def handle_sensor_ranges(self, d_left, d_right, d_front=None):
+    def handle_sensor_ranges(self, d_left, d_right, d_front=None, scan_ranges=None):
         """Accepts sensor updates and pushes multimodal encoded rates into the brain queue."""
         self.safety.notify_sensor_heartbeat()
         eff_front = float(d_front if d_front is not None else min(d_left, d_right))
@@ -340,6 +411,26 @@ class FlyBrainControllerPipeline:
             self.last_sector_distances = (float(d_left), float(d_right), eff_front)
             vx = self.filtered_vx
             wz = self.filtered_wz
+            vf = dict(self.latest_visual_features)
+
+        if self.visual_circuit is not None:
+            # Build 16-bin proximity + looming array combining LiDAR & camera optical flow
+            if scan_ranges and len(scan_ranges) >= 16:
+                arr = np.asarray([float(r) if (r is not None and math.isfinite(float(r)) and float(r) > 0) else 15.0 for r in scan_ranges], dtype=np.float32)
+                bins = np.array_split(arr, 16)
+                dists_cm = np.array([float(np.min(b)) * 100.0 for b in bins], dtype=np.float32)
+                prox = np.clip(1.0 - (dists_cm / 400.0), 0.0, 1.0)
+            else:
+                prox = np.clip(1.0 - np.array([d_right] * 6 + [eff_front] * 4 + [d_left] * 6, dtype=np.float32) / 4.0, 0.0, 1.0)
+            cam_loom = np.asarray(vf.get("ommatidia_loom", [0.0] * 16), dtype=np.float32)
+            vis_out = self.visual_circuit.step({"proximity": prox, "looming": np.maximum(cam_loom, prox * 0.4)}, omega=wz)
+            with self._state_lock:
+                self.last_optic_lobe_state = {
+                    "lc4_left": round(float(vis_out["lc4_left"]), 2),
+                    "lc4_right": round(float(vis_out["lc4_right"]), 2),
+                    "escape_steer_bias": round(float(vis_out["escape_steer_bias"]), 2),
+                    "fwd_suppression": round(float(vis_out["fwd_suppression"]), 2),
+                }
 
         reward_pulse = getattr(self.learner, "last_reward_pulse", 0.0)
         rates_dict = self.encoder.encode_multimodal(
@@ -349,6 +440,7 @@ class FlyBrainControllerPipeline:
             linear_vel=vx,
             angular_vel=wz,
             reward_pulse=reward_pulse,
+            visual_features=vf,
         )
 
         # Non-blocking replace of latest sensory rate
@@ -392,6 +484,28 @@ class FlyBrainControllerPipeline:
             filt_vx = self.filtered_vx
             filt_wz = self.filtered_wz
             tl_slice = list(self.timeline)[-60:]
+            vf = dict(self.latest_visual_features)
+            ol_state = dict(self.last_optic_lobe_state)
+            comp_state = dict(self.last_compass_state)
+
+        plasticity_stats = self.engine.get_plasticity_stats() if self.engine else {}
+        mb_stats = {}
+        if self.mb_circuit is not None:
+            mb_stats = {
+                "mb_mean_w_app": round(float(np.mean(self.mb_circuit.w_kc_to_mbon_app)), 4),
+                "mb_mean_w_av": round(float(np.mean(self.mb_circuit.w_kc_to_mbon_av)), 4),
+                "mb_app_rate": round(float(self.mb_circuit.mbon_app_rate), 3),
+                "mb_av_rate": round(float(self.mb_circuit.mbon_av_rate), 3),
+            }
+        plasticity_dev = {
+            **plasticity_stats,
+            **mb_stats,
+            "developmental_stage": self.learner.get_developmental_stage(),
+            "age_cycles": int(self.learner.age_cycles),
+            "sleep_consolidation_cycles": int(self.learner.sleep_consolidation_cycles),
+            "developmental_eta": self.learner.get_developmental_eta(),
+        }
+        optic_lobe = {**vf, **ol_state, "compass": comp_state}
 
         return {
             'status': status,
@@ -427,6 +541,8 @@ class FlyBrainControllerPipeline:
             'consolidation': consolidation_report,
             'subnetwork': active_subnetwork,
             'timeline': tl_slice,
+            'optic_lobe': optic_lobe,
+            'plasticity_dev': plasticity_dev,
         }
 
     def create_checkpoint(self, filepath: Optional[str] = None, session_id: Optional[str] = None) -> Dict[str, Any]:
@@ -690,10 +806,37 @@ class FlyBrainControllerPipeline:
 
             # Update learning subsystem and whole-brain internal affect state
             active_dir = getattr(self.safety, 'avoidance_direction', 0)
+            self.learner.tick_age(1)
             self.learner.step(
                 current_front_dist, current_left_dist, current_right_dist,
                 status, active_dir
             )
+
+            # 3-Factor Connectome Synaptic Plasticity + Mushroom Body associative conditioning
+            with self._state_lock:
+                vf_cur = dict(self.latest_visual_features)
+            vis_reward = min(1.0, vf_cur.get("green_left", 0.0) + vf_cur.get("green_right", 0.0)) * 0.5
+            vis_punish = min(1.0, vf_cur.get("red_left", 0.0) + vf_cur.get("red_right", 0.0)) * 0.5
+            da_signal = float(getattr(self.learner, "last_reward_pulse", 0.0)) + vis_reward - vis_punish
+            if status in ("SAFETY_OVERRIDE_OBSTACLE", "SAFETY_BLOCKED"):
+                da_signal -= 0.6
+            if self.engine is not None:
+                self.engine.apply_three_factor_plasticity(
+                    dopamine_signal=da_signal,
+                    eta=self.learner.get_developmental_eta(),
+                    decay=0.001,
+                )
+            if self.mb_circuit is not None:
+                odors_proxy = {
+                    "Beacon_Green": {"mean": vis_reward * 2.0, "gradient": 0.0},
+                    "Beacon_Red": {"mean": vis_punish * 2.0, "gradient": 0.0},
+                }
+                self.mb_circuit.step(
+                    odor_readings=odors_proxy,
+                    sugar_reward=max(0.0, da_signal),
+                    bitter_punish=max(0.0, -da_signal),
+                    dt=0.10,
+                )
 
             whole_brain_active = int(self.engine.last_step_stats.get(
                 "cycle_unique_active_neurons", int(sum(motor_spike_counts.values()))
@@ -817,6 +960,8 @@ class FlyBrainNode(Node):
 
         # ROS Communication Configuration
         self.declare_parameter("scan_topic", "/scan")
+        self.declare_parameter("camera_topic", "/camera/image_raw")
+        self.declare_parameter("imu_topic", "/imu")
         self.declare_parameter("cmd_vel_topic", "/cmd_vel")
         self.declare_parameter("controller_rate_hz", 10.0)
 
@@ -847,6 +992,8 @@ class FlyBrainNode(Node):
         hard_stop_dist = float(self.get_parameter("obstacle_hard_stop_dist").value)
 
         self.scan_topic = str(self.get_parameter("scan_topic").value)
+        self.camera_topic = str(self.get_parameter("camera_topic").value)
+        self.imu_topic = str(self.get_parameter("imu_topic").value)
         self.cmd_vel_topic = str(self.get_parameter("cmd_vel_topic").value)
         self.rate_hz = max(1.0, float(self.get_parameter("controller_rate_hz").value))
         self.cmd_timeout_sec = cmd_timeout
@@ -945,6 +1092,20 @@ class FlyBrainNode(Node):
             LaserScan,
             self.scan_topic,
             self.scan_callback,
+            sensor_qos
+        )
+
+        self.camera_sub = self.create_subscription(
+            Image,
+            self.camera_topic,
+            self.camera_callback,
+            sensor_qos
+        )
+
+        self.imu_sub = self.create_subscription(
+            Imu,
+            self.imu_topic,
+            self.imu_callback,
             sensor_qos
         )
 
@@ -1083,11 +1244,11 @@ class FlyBrainNode(Node):
             stop_twist.angular.z = 0.0
             self.cmd_vel_pub.publish(stop_twist)
 
-            # Consolidate memory during sleep
+            # Consolidate memory & synaptic plasticity during sleep
             try:
-                self.pipeline.learner.episodic_memory.consolidate()
-            except Exception:
-                pass
+                self.pipeline.learner.consolidate_during_sleep(brain_engine=self.pipeline.engine)
+            except Exception as exc:
+                self.get_logger().warning(f"Sleep consolidation warning: {exc}")
 
             target = get_canonical_checkpoint_path(self.checkpoint_file)
             manifest = self.pipeline.create_checkpoint(target)
@@ -1115,7 +1276,7 @@ class FlyBrainNode(Node):
             self.get_logger().info("Robot is AWAKE. Autonomous brain and safety supervisor control restored.")
 
         elif cmd == "CONSOLIDATE":
-            report = self.pipeline.learner.episodic_memory.consolidate()
+            report = self.pipeline.learner.consolidate_during_sleep(brain_engine=self.pipeline.engine)
             self.get_logger().info(f"Memory consolidated: {report.get('summary')}")
 
         elif cmd == "RESET_LEARNING":
@@ -1145,6 +1306,21 @@ class FlyBrainNode(Node):
         resp.data = json.dumps(details)
         self.neuron_details_pub.publish(resp)
 
+    def camera_callback(self, msg: Image):
+        """Processes forward RGB camera frames into compound-eye visual features."""
+        rgb = self.pipeline.vision_processor.decode_ros_image(msg)
+        if rgb is not None:
+            self.pipeline.handle_camera_frame(rgb)
+
+    def imu_callback(self, msg: Imu):
+        """Updates Central Complex E-PG compass ring attractor from IMU gyro."""
+        try:
+            wz = float(msg.angular_velocity.z)
+            if math.isfinite(wz):
+                self.pipeline.handle_imu(wz)
+        except Exception:
+            pass
+
     def scan_callback(self, msg: LaserScan):
         """Processes real LaserScan measurements into forward-hemisphere sector distances."""
         self.last_scan_received_time = time()
@@ -1162,7 +1338,7 @@ class FlyBrainNode(Node):
             range_min=float(getattr(msg, 'range_min', 0.10)),
             range_max=float(getattr(msg, 'range_max', 15.0)),
         )
-        self.pipeline.handle_sensor_ranges(d_l, d_r, d_f)
+        self.pipeline.handle_sensor_ranges(d_l, d_r, d_f, scan_ranges=ranges)
 
     def control_cycle(self):
         """Timer callback publishing safe Twist commands to /cmd_vel."""

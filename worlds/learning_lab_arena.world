@@ -19,6 +19,10 @@
       name="ignition::gazebo::systems::Sensors">
       <render_engine>ogre2</render_engine>
     </plugin>
+    <plugin
+      filename="ignition-gazebo-imu-system"
+      name="ignition::gazebo::systems::Imu">
+    </plugin>
 
     <!-- Scene & Lighting -->
     <scene>
@@ -213,6 +217,79 @@
           <material>
             <ambient>0.9 0.1 0.1 0.8</ambient>
             <diffuse>0.9 0.1 0.1 0.8</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- 3D Visual Beacons & Wall Landmarks for Compound-Eye Camera Perception -->
+    <model name="reward_beacon_sugar">
+      <static>true</static>
+      <pose>5.5 5.5 0.85 0 0 0</pose>
+      <link name="link">
+        <visual name="vis">
+          <geometry><cylinder><radius>0.30</radius><length>1.7</length></cylinder></geometry>
+          <material>
+            <ambient>0.05 0.95 0.25 1.0</ambient>
+            <diffuse>0.10 0.95 0.25 1.0</diffuse>
+            <emissive>0.05 0.35 0.08 1.0</emissive>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="hazard_beacon_shock">
+      <static>true</static>
+      <pose>-5.5 5.5 0.85 0 0 0</pose>
+      <link name="link">
+        <visual name="vis">
+          <geometry><cylinder><radius>0.30</radius><length>1.7</length></cylinder></geometry>
+          <material>
+            <ambient>0.95 0.10 0.10 1.0</ambient>
+            <diffuse>0.95 0.10 0.10 1.0</diffuse>
+            <emissive>0.35 0.04 0.04 1.0</emissive>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="landmark_north_blue">
+      <static>true</static>
+      <pose>0.0 9.85 1.0 0 0 0</pose>
+      <link name="link">
+        <visual name="vis">
+          <geometry><box><size>3.0 0.08 1.4</size></box></geometry>
+          <material>
+            <ambient>0.10 0.45 0.95 1.0</ambient>
+            <diffuse>0.10 0.45 0.95 1.0</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="landmark_east_gold">
+      <static>true</static>
+      <pose>9.85 0.0 1.0 0 0 0</pose>
+      <link name="link">
+        <visual name="vis">
+          <geometry><box><size>0.08 3.0 1.4</size></box></geometry>
+          <material>
+            <ambient>0.95 0.75 0.10 1.0</ambient>
+            <diffuse>0.95 0.75 0.10 1.0</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="landmark_west_violet">
+      <static>true</static>
+      <pose>-9.85 0.0 1.0 0 0 0</pose>
+      <link name="link">
+        <visual name="vis">
+          <geometry><box><size>0.08 3.0 1.4</size></box></geometry>
+          <material>
+            <ambient>0.65 0.25 0.90 1.0</ambient>
+            <diffuse>0.65 0.25 0.90 1.0</diffuse>
           </material>
         </visual>
       </link>

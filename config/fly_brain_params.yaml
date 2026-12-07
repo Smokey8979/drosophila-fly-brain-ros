@@ -31,6 +31,8 @@ fly_brain_node:
 
     # ROS Communication & Scheduling
     scan_topic: "/scan"
+    camera_topic: "/camera/image_raw"
+    imu_topic: "/imu"
     cmd_vel_topic: "/cmd_vel"
     controller_rate_hz: 10.0     # Hz (controller execution and cmd_vel publication frequency)
 

@@ -57,7 +57,7 @@ try:
     from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
     from geometry_msgs.msg import Twist
     from nav_msgs.msg import Odometry
-    from sensor_msgs.msg import LaserScan
+    from sensor_msgs.msg import Image, LaserScan
     from std_msgs.msg import String
     HAVE_ROS2 = True
 except ImportError:
@@ -79,6 +79,7 @@ try:
     from fly_brain_ros.connectome_spatial_layout import NEUROPILS, generate_spatial_atlas
     from fly_brain_ros.learning_subsystem import ConnectomeLearner, EpisodicMemory  # noqa: F401
     from fly_brain_ros.internal_state import InternalStateManager
+    from fly_brain_ros.vision_processor import CompoundEyeVisionProcessor
 except ImportError:
     try:
         from lifecycle_supervisor import SimulationLifecycleSupervisor
@@ -129,6 +130,7 @@ except ImportError:
         NEUROPILS = {}
         ConnectomeLearner = None
         InternalStateManager = None
+        CompoundEyeVisionProcessor = None
 
 TOTAL_CONNECTOME_NEURONS = 138639
 NEURON_CACHE_TTL_SEC = 0.4
@@ -224,6 +226,8 @@ if HAVE_ROS2:
 
             # Bounded TTL Neuron Query Cache: key -> (timestamp, data_dict)
             self.neuron_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+            self.vision = CompoundEyeVisionProcessor() if CompoundEyeVisionProcessor else None
+            self.last_camera_time = 0.0
 
             sensor_qos = QoSProfile(
                 reliability=ReliabilityPolicy.BEST_EFFORT,
@@ -232,6 +236,7 @@ if HAVE_ROS2:
             )
 
             self.create_subscription(LaserScan, "/scan", self._on_scan, sensor_qos)
+            self.create_subscription(Image, "/camera/image_raw", self._on_camera, sensor_qos)
             self.create_subscription(Odometry, "/odom", self._on_odom, 10)
             self.create_subscription(Twist, "/cmd_vel", self._on_cmd_vel, 10)
             self.create_subscription(String, "/fly_brain/telemetry", self._on_telemetry, 10)
@@ -242,6 +247,15 @@ if HAVE_ROS2:
             self.lifecycle_pub = self.create_publisher(String, "/fly_brain/lifecycle_control", 10)
             self.query_neuron_pub = self.create_publisher(String, "/fly_brain/query_neuron", 10)
             self.learning_feedback_pub = self.create_publisher(String, "/fly_brain/learning_feedback", 10)
+
+        def _on_camera(self, msg: Image):
+            if self.vision is None:
+                return
+            rgb = self.vision.decode_ros_image(msg)
+            if rgb is not None:
+                self.vision.process_rgb_frame(rgb)
+                with self.lock:
+                    self.last_camera_time = time.time()
 
         def _get_cached_neuron(self, key: str, max_age_sec: float = NEURON_CACHE_TTL_SEC) -> Optional[Dict[str, Any]]:
             """Return fresh cached neuron entry if within TTL (must hold self.lock)."""
@@ -820,6 +834,8 @@ class LiveSimulationBackend:
                 "lifecycle": lifecycle_supervisor.get_status() if lifecycle_supervisor else {},
                 "lidar": lidar_payload,
                 "arena_bounds": ARENA_BOUNDS,
+                "optic_lobe": tel.get("optic_lobe") or (ros_bridge.vision.get_latest_features() if ros_bridge.vision else {}),
+                "plasticity_dev": tel.get("plasticity_dev", {}),
             }
 
         # 2. Standalone / Sleeping Mode State (deep-copied under lock)
@@ -862,6 +878,38 @@ class LiveSimulationBackend:
 
         scan_age = round(time.time() - last_step, 2) if last_step > 0 else 999.0
         lidar_fresh = bool(last_step > 0 and scan_age < 1.5 and not is_asleep)
+
+        # Standalone optic lobe & plasticity telemetry from embodied virtual_world circuits
+        with self.lock:
+            epg_rates = [round(float(x), 3) for x in getattr(self.agent.compass, "epg_rates", np.zeros(16))]
+            int_heading = round(float(getattr(self.agent.compass, "internal_heading", th_val)), 3)
+            vis_hist = self.agent.history[-1] if len(self.agent.history) > 0 else {}
+            w_app = self.agent.mb_circuit.w_kc_to_mbon_app
+            w_av = self.agent.mb_circuit.w_kc_to_mbon_av
+            ratio_gains = np.clip((w_app / np.maximum(1e-4, w_av)), 0.25, 2.5)
+            w_hist, _ = np.histogram(ratio_gains, bins=np.linspace(0.25, 2.5, 17))
+            standalone_optic = {
+                "has_camera": False,
+                "dominant_cue": "LIDAR_PANORAMA",
+                "lc4_left": round(float(vis_hist.get("lc4_left", 0.0)), 2),
+                "lc4_right": round(float(vis_hist.get("lc4_right", 0.0)), 2),
+                "flow_rotational": round(float(w_val) * 0.25, 3),
+                "ommatidia_loom": [round(min(1.0, float(r["dist"] < 2.0)), 2) for r in rays_copy[:16]] if rays_copy else [0.0] * 16,
+                "compass": {"internal_heading": int_heading, "epg_rates": epg_rates},
+            }
+            standalone_plasticity = {
+                "num_plastic_synapses": int(len(w_app)),
+                "mean_gain": round(float(np.mean(ratio_gains)), 4),
+                "mean_delta_pct": round((float(np.mean(ratio_gains)) - 1.0) * 100.0, 2),
+                "potentiated_count": int(np.sum(ratio_gains > 1.02)),
+                "depressed_count": int(np.sum(ratio_gains < 0.98)),
+                "weight_histogram": [int(x) for x in w_hist],
+                "mb_mean_w_app": round(float(np.mean(w_app)), 4),
+                "mb_mean_w_av": round(float(np.mean(w_av)), 4),
+                "developmental_stage": self.learner.get_developmental_stage() if self.learner else "NAIVE",
+                "age_cycles": int(self.learner.age_cycles) if self.learner else int(step_cnt),
+                "sleep_consolidation_cycles": int(self.learner.sleep_consolidation_cycles) if self.learner else 0,
+            }
 
         return {
             "is_ros": False,
@@ -921,6 +969,8 @@ class LiveSimulationBackend:
                 "angle_max": 2.356,
             },
             "arena_bounds": ARENA_BOUNDS,
+            "optic_lobe": standalone_optic,
+            "plasticity_dev": standalone_plasticity,
         }
 
 
@@ -938,6 +988,17 @@ def index():
 @app.route("/api/state", methods=["GET"])
 def api_state():
     return jsonify(sim.get_state())
+
+
+@app.route("/api/camera/fly_eye.jpg", methods=["GET"])
+def api_camera_fly_eye():
+    """Serve latest annotated compound-eye JPEG frame from Gazebo RGB camera."""
+    global ros_bridge
+    if HAVE_ROS2 and ros_bridge is not None and ros_bridge.vision is not None:
+        jpeg = ros_bridge.vision.get_latest_jpeg()
+        if jpeg:
+            return Response(jpeg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
+    return Response(status=204)
 
 
 @app.route("/api/command", methods=["POST"])

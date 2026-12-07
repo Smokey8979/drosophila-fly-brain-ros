@@ -92,6 +92,9 @@ def generate_launch_description():
             "/cmd_vel@geometry_msgs/msg/Twist]ignition.msgs.Twist",
             "/scan@sensor_msgs/msg/LaserScan[ignition.msgs.LaserScan",
             "/odom@nav_msgs/msg/Odometry[ignition.msgs.Odometry",
+            "/camera/image_raw@sensor_msgs/msg/Image[ignition.msgs.Image",
+            "/camera/camera_info@sensor_msgs/msg/CameraInfo[ignition.msgs.CameraInfo",
+            "/imu@sensor_msgs/msg/Imu[ignition.msgs.IMU",
         ],
         output="screen",
     )

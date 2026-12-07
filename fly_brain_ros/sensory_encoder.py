@@ -15,6 +15,8 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 try:
     from fly_brain_ros.neuron_metadata import (
+        APPETITIVE_PAM_PATHWAY,
+        AVERSIVE_PPL1_PATHWAY,
         BITTER_GRNS_ALL,
         JO_MECHANOSENSORY_ALL,
         LC4_ALL_LEFT_EXTRA,
@@ -25,9 +27,15 @@ try:
         P9_LEFT,
         P9_RIGHT,
         SUGAR_GRNS_ALL,
+        VISUAL_APPROACH_PREMOTOR_LEFT,
+        VISUAL_APPROACH_PREMOTOR_RIGHT,
+        VISUAL_MOTION_UPSTREAM_LEFT,
+        VISUAL_MOTION_UPSTREAM_RIGHT,
     )
 except ImportError:
     from neuron_metadata import (  # type: ignore
+        APPETITIVE_PAM_PATHWAY,
+        AVERSIVE_PPL1_PATHWAY,
         BITTER_GRNS_ALL,
         JO_MECHANOSENSORY_ALL,
         LC4_ALL_LEFT_EXTRA,
@@ -38,6 +46,10 @@ except ImportError:
         P9_LEFT,
         P9_RIGHT,
         SUGAR_GRNS_ALL,
+        VISUAL_APPROACH_PREMOTOR_LEFT,
+        VISUAL_APPROACH_PREMOTOR_RIGHT,
+        VISUAL_MOTION_UPSTREAM_LEFT,
+        VISUAL_MOTION_UPSTREAM_RIGHT,
     )
 
 
@@ -122,8 +134,9 @@ class SensoryEncoder:
         linear_vel: float = 0.0,
         angular_vel: float = 0.0,
         reward_pulse: float = 0.0,
+        visual_features: Optional[Dict[str, Any]] = None,
     ) -> Dict[int, float]:
-        """Encodes vision (all 104 LC4s), locomotion P9, JO proprioception, and taste/olfaction."""
+        """Encodes vision (LiDAR + Camera RGB/Optical-Flow), locomotion P9, JO, and taste/olfaction."""
         rates = self.encode_distances(d_left, d_right, d_front, include_extended=True)
 
         # Proprioceptive & airspeed drive to Johnston's Organ mechanosensory neurons
@@ -132,17 +145,58 @@ class SensoryEncoder:
         for nid in JO_MECHANOSENSORY_ALL:
             rates[nid] = jo_rate
 
-        # Taste / Olfactory valence modulation
-        sugar_rate = 160.0 * min(1.0, reward_pulse) if reward_pulse > 0.05 else 0.0
-        bitter_rate = 180.0 * min(1.0, abs(reward_pulse)) if reward_pulse < -0.05 else 0.0
+        # Camera "Second Eyes" fusion (optical flow + color cue valence)
+        vf = visual_features or {}
+        flow_l = float(vf.get("flow_expansion_left", 0.0))
+        flow_r = float(vf.get("flow_expansion_right", 0.0))
+        green_l = float(vf.get("green_left", 0.0))
+        green_r = float(vf.get("green_right", 0.0))
+        red_l = float(vf.get("red_left", 0.0))
+        red_r = float(vf.get("red_right", 0.0))
+
+        vis_loom_l = min(1.0, flow_l * 0.8 + red_l * 0.7) * self.max_loom_rate
+        vis_loom_r = min(1.0, flow_r * 0.8 + red_r * 0.7) * self.max_loom_rate
+        for nid in VISUAL_MOTION_UPSTREAM_LEFT:
+            rates[nid] = max(rates.get(nid, 0.0), vis_loom_l)
+        for nid in VISUAL_MOTION_UPSTREAM_RIGHT:
+            rates[nid] = max(rates.get(nid, 0.0), vis_loom_r)
+        if vis_loom_l > 0.0:
+            for nid in LC4_IDS_LEFT:
+                rates[nid] = min(self.max_loom_rate * 1.25, rates.get(nid, 0.0) + vis_loom_l * 0.5)
+        if vis_loom_r > 0.0:
+            for nid in LC4_IDS_RIGHT:
+                rates[nid] = min(self.max_loom_rate * 1.25, rates.get(nid, 0.0) + vis_loom_r * 0.5)
+
+        premotor_l = min(140.0, green_l * 110.0 + red_r * 90.0)
+        premotor_r = min(140.0, green_r * 110.0 + red_l * 90.0)
+        for nid in VISUAL_APPROACH_PREMOTOR_LEFT:
+            rates[nid] = premotor_l
+        for nid in VISUAL_APPROACH_PREMOTOR_RIGHT:
+            rates[nid] = premotor_r
+
+        # Taste / Olfactory + Visual Beacon anticipatory valence modulation
+        visual_sugar = min(1.0, green_l + green_r) * 0.65
+        visual_bitter = min(1.0, red_l + red_r) * 0.65
+        sugar_rate = max(
+            160.0 * min(1.0, reward_pulse) if reward_pulse > 0.05 else 0.0,
+            130.0 * visual_sugar,
+        )
+        bitter_rate = max(
+            180.0 * min(1.0, abs(reward_pulse)) if reward_pulse < -0.05 else 0.0,
+            140.0 * visual_bitter,
+        )
         front_d = d_front if d_front is not None else min(d_left, d_right)
         if front_d <= self.crit_dist:
             bitter_rate = max(bitter_rate, 140.0)
 
         for nid in SUGAR_GRNS_ALL:
             rates[nid] = sugar_rate
+        for nid in APPETITIVE_PAM_PATHWAY:
+            rates[nid] = sugar_rate * 0.85
         for nid in BITTER_GRNS_ALL:
             rates[nid] = bitter_rate
+        for nid in AVERSIVE_PPL1_PATHWAY:
+            rates[nid] = bitter_rate * 0.85
         for nid in OR56A_AVERSIVE:
             rates[nid] = bitter_rate * 0.8
 

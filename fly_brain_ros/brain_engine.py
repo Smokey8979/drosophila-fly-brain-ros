@@ -30,15 +30,23 @@ if str(pkg_dir) not in __import__("sys").path:
 
 try:
     from fly_brain_ros.neuron_metadata import (
+        APPETITIVE_PAM_PATHWAY,
+        AVERSIVE_PPL1_PATHWAY,
         BIOLOGICAL_METADATA,
+        BITTER_GRNS_ALL,
         DNA01_LEFT,
         DNA01_RIGHT,
         DNA02_LEFT,
         DNA02_RIGHT,
+        LC4_ALL_LEFT,
+        LC4_ALL_RIGHT,
         MDN_1,
         MDN_2,
         P9_ODN1_LEFT,
         P9_ODN1_RIGHT,
+        SUGAR_GRNS_ALL,
+        VISUAL_APPROACH_PREMOTOR_LEFT,
+        VISUAL_APPROACH_PREMOTOR_RIGHT,
         get_neuron_info,
         query_neuron_connections,
         resolve_neuron_name_or_alias,
@@ -247,6 +255,15 @@ class FlyBrainEngine:
         self.last_step_stats: Dict[str, Any] = {}
         self.last_neuropil_spikes: Dict[int, int] = {nid: 0 for nid in NEUROPILS}
 
+        # Sparse 3-factor Hebbian / STDP plastic synapse submatrix
+        self._plastic_pre: Optional[torch.Tensor] = None
+        self._plastic_post: Optional[torch.Tensor] = None
+        self._plastic_out_pos: Optional[torch.Tensor] = None
+        self._plastic_in_pos: Optional[torch.Tensor] = None
+        self._plastic_w0: Optional[torch.Tensor] = None
+        self._plastic_elig: Optional[torch.Tensor] = None
+        self.plastic_updates_count: int = 0
+
     def _save_csr_npz(self, path: Path, csr_tensor: torch.Tensor):
         """Persist CSR tensor components via pickle-free compressed NumPy archive."""
         tmp_path = path.with_suffix(".tmp.npz")
@@ -390,7 +407,146 @@ class FlyBrainEngine:
             if enable_arousal and self._arousal_indices:
                 self.enable_whole_brain_arousal(pool_size=arousal_pool_size, rate_hz=arousal_rate_hz)
 
+            self._init_plastic_synapses()
             return _time_module.perf_counter() - t0
+
+    def _init_plastic_synapses(self, max_edges: int = 3000):
+        """Index outgoing synapses from sensorimotor & reward/aversion hubs for 3-factor plasticity."""
+        if self.weights is None or self.outgoing_weights is None:
+            return
+
+        plastic_pre_fids = (
+            list(LC4_ALL_LEFT)
+            + list(LC4_ALL_RIGHT)
+            + list(VISUAL_APPROACH_PREMOTOR_LEFT)
+            + list(VISUAL_APPROACH_PREMOTOR_RIGHT)
+            + list(APPETITIVE_PAM_PATHWAY)
+            + list(AVERSIVE_PPL1_PATHWAY)
+            + list(SUGAR_GRNS_ALL)
+            + list(BITTER_GRNS_ALL)
+        )
+        out_crow = self.outgoing_weights.crow_indices().cpu().numpy()
+        out_col = self.outgoing_weights.col_indices().cpu().numpy()
+        out_val = self.outgoing_weights.values().cpu().numpy()
+
+        in_crow = self.weights.crow_indices().cpu().numpy()
+        in_col = self.weights.col_indices().cpu().numpy()
+
+        candidates: List[Tuple[float, int, int, int]] = []
+        seen_pre: Set[int] = set()
+        for fid in plastic_pre_fids:
+            pre_idx = self.flyid2i.get(int(fid))
+            if pre_idx is None or pre_idx in seen_pre:
+                continue
+            seen_pre.add(pre_idx)
+            s, e = int(out_crow[pre_idx]), int(out_crow[pre_idx + 1])
+            for pos in range(s, e):
+                w = float(out_val[pos])
+                if abs(w) > 1e-6:
+                    candidates.append((abs(w), pre_idx, int(out_col[pos]), pos))
+
+        if not candidates:
+            return
+
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        candidates = candidates[:max_edges]
+
+        pre_l, post_l, out_l, in_l, w0_l = [], [], [], [], []
+        for _, pre_idx, post_idx, out_pos in candidates:
+            is_, ie_ = int(in_crow[post_idx]), int(in_crow[post_idx + 1])
+            row_cols = in_col[is_:ie_]
+            rel = int(np.searchsorted(row_cols, pre_idx))
+            if rel < len(row_cols) and int(row_cols[rel]) == pre_idx:
+                in_pos = is_ + rel
+            else:
+                matches = np.nonzero(row_cols == pre_idx)[0]
+                if matches.size == 0:
+                    continue
+                in_pos = is_ + int(matches[0])
+            pre_l.append(pre_idx)
+            post_l.append(post_idx)
+            out_l.append(out_pos)
+            in_l.append(in_pos)
+            w0_l.append(float(out_val[out_pos]))
+
+        if not pre_l:
+            return
+
+        self._plastic_pre = torch.tensor(pre_l, dtype=torch.long, device=self.device)
+        self._plastic_post = torch.tensor(post_l, dtype=torch.long, device=self.device)
+        self._plastic_out_pos = torch.tensor(out_l, dtype=torch.long, device=self.device)
+        self._plastic_in_pos = torch.tensor(in_l, dtype=torch.long, device=self.device)
+        self._plastic_w0 = torch.tensor(w0_l, dtype=torch.float32, device=self.device)
+        self._plastic_elig = torch.zeros(len(pre_l), dtype=torch.float32, device=self.device)
+
+    def apply_three_factor_plasticity(
+        self,
+        dopamine_signal: float,
+        eta: float = 0.025,
+        decay: float = 0.002,
+    ) -> Dict[str, Any]:
+        """Update plastic connectome synapses via Hebbian eligibility trace x neuromodulatory signal."""
+        with self._lock:
+            if not self.is_initialized or self._plastic_pre is None or self.last_cycle_spikes is None:
+                return {"num_plastic_synapses": 0, "updated": False}
+
+            with torch.no_grad():
+                pre_act = (self.last_cycle_spikes[self._plastic_pre] > 0).float()
+                post_act = (self.last_cycle_spikes[self._plastic_post] > 0).float()
+                coinc = pre_act * post_act
+                self._plastic_elig = 0.85 * self._plastic_elig + 0.15 * coinc
+
+                da = float(max(-2.0, min(2.0, dopamine_signal)))
+                out_vals = self.outgoing_weights.values()
+                in_vals = self.weights.values()
+                cur_w = out_vals[self._plastic_out_pos]
+
+                if abs(da) > 0.02 or decay > 0.0:
+                    abs_w0 = torch.abs(self._plastic_w0)
+                    sign_w0 = torch.sign(self._plastic_w0)
+                    abs_cur = torch.abs(cur_w)
+                    # Modulate synaptic gain preserving biological Dale's law sign
+                    delta_mag = (float(eta) * da * self._plastic_elig * abs_w0) - float(decay) * (abs_cur - abs_w0)
+                    new_mag = torch.clamp(abs_cur + delta_mag, min=0.25 * abs_w0, max=2.5 * abs_w0)
+                    new_w = sign_w0 * new_mag
+
+                    out_vals[self._plastic_out_pos] = new_w
+                    in_vals[self._plastic_in_pos] = new_w
+                    if abs(da) > 0.02 and float(self._plastic_elig.sum().item()) > 0.0:
+                        self.plastic_updates_count += 1
+
+                return self.get_plasticity_stats()
+
+    def get_plasticity_stats(self) -> Dict[str, Any]:
+        """Summarize synaptic gain distribution relative to v783 baseline weights."""
+        with self._lock:
+            if self._plastic_w0 is None or self.outgoing_weights is None:
+                return {
+                    "num_plastic_synapses": 0,
+                    "mean_gain": 1.0,
+                    "mean_delta_pct": 0.0,
+                    "potentiated_count": 0,
+                    "depressed_count": 0,
+                    "plastic_updates_count": self.plastic_updates_count,
+                    "weight_histogram": [0] * 16,
+                }
+            with torch.no_grad():
+                cur_w = torch.abs(self.outgoing_weights.values()[self._plastic_out_pos])
+                abs_w0 = torch.clamp(torch.abs(self._plastic_w0), min=1e-6)
+                gains = (cur_w / abs_w0).cpu().numpy()
+                pot = int(np.sum(gains > 1.02))
+                dep = int(np.sum(gains < 0.98))
+                hist, _ = np.histogram(gains, bins=np.linspace(0.25, 2.5, 17))
+                mean_gain = float(np.mean(gains))
+                return {
+                    "num_plastic_synapses": int(gains.size),
+                    "mean_gain": round(mean_gain, 4),
+                    "mean_delta_pct": round((mean_gain - 1.0) * 100.0, 2),
+                    "potentiated_count": pot,
+                    "depressed_count": dep,
+                    "plastic_updates_count": int(self.plastic_updates_count),
+                    "weight_histogram": [int(x) for x in hist],
+                }
 
     def _select_distributed_arousal_indices(self, pool_size: int) -> List[int]:
         """Selects connected interneurons across all 7 neuropils, excluding motor outputs."""
@@ -745,9 +901,7 @@ class FlyBrainEngine:
                 delay_head = int(self.neurons.synapse.delay_head) if hasattr(self.neurons.synapse, "delay_head") else 0
                 rng_bytes = torch.get_rng_state().numpy()
 
-                buf = io.BytesIO()
-                np.savez_compressed(
-                    buf,
+                npz_kwargs = dict(
                     v=self.v.cpu().numpy().astype(np.float32),
                     conductance=self.conductance.cpu().numpy().astype(np.float32),
                     delay_buffer=self.delay_buffer.cpu().numpy().astype(np.float32),
@@ -756,6 +910,15 @@ class FlyBrainEngine:
                     delay_head=np.array([delay_head], dtype=np.int64),
                     rng_state=rng_bytes,
                 )
+                if self._plastic_w0 is not None and self.outgoing_weights is not None:
+                    cur_w = torch.abs(self.outgoing_weights.values()[self._plastic_out_pos])
+                    abs_w0 = torch.clamp(torch.abs(self._plastic_w0), min=1e-6)
+                    gains_np = (cur_w / abs_w0).cpu().numpy().astype(np.float16)
+                    if float(np.max(np.abs(gains_np - 1.0))) > 1e-3:
+                        npz_kwargs["plastic_gains"] = gains_np
+
+                buf = io.BytesIO()
+                np.savez_compressed(buf, **npz_kwargs)
                 tensors_npz_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
                 rng_b64 = base64.b64encode(rng_bytes.tobytes()).decode("ascii")
 
@@ -768,6 +931,7 @@ class FlyBrainEngine:
                     "v_sparse": v_sparse,
                     "active_rates": active_rates_dict,
                     "delay_head": delay_head,
+                    "plastic_updates_count": int(self.plastic_updates_count),
                     "tensors_npz_b64": tensors_npz_b64,
                     "rng_state_b64": rng_b64,
                 }
@@ -805,6 +969,14 @@ class FlyBrainEngine:
                             if "rng_state" in arc:
                                 rng_arr = arc["rng_state"].copy()
                                 torch.set_rng_state(torch.from_numpy(rng_arr))
+                            if "plastic_gains" in arc and self._plastic_w0 is not None and self.outgoing_weights is not None:
+                                gains_np = arc["plastic_gains"].astype(np.float32)
+                                if gains_np.shape[0] == self._plastic_w0.shape[0]:
+                                    gains_t = torch.from_numpy(gains_np).to(device=self.device)
+                                    restored_w = self._plastic_w0 * torch.clamp(gains_t, min=0.25, max=2.5)
+                                    self.outgoing_weights.values()[self._plastic_out_pos] = restored_w
+                                    self.weights.values()[self._plastic_in_pos] = restored_w
+                        self.plastic_updates_count = int(state_dict.get("plastic_updates_count", self.plastic_updates_count))
                         active_rates = state_dict.get("active_rates", {})
                         if self._arousal_indices and self._arousal_rate_hz > 0.0:
                             arousal_rates = {

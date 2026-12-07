@@ -257,6 +257,8 @@ class ConnectomeLearner:
         # Accounting & Statistics
         self.total_learning_steps: int = 0
         self.cumulative_reward: float = 0.0
+        self.age_cycles: int = 0
+        self.sleep_consolidation_cycles: int = 0
         self.last_update_delta: Dict[str, float] = {}
         self.last_reward_pulse: float = 0.0
 
@@ -265,6 +267,50 @@ class ConnectomeLearner:
         self.in_encounter: bool = False
         self._in_critical_latch: bool = False
         self._clean_pass_streak: int = 0
+
+    def get_developmental_stage(self) -> str:
+        """Compute maturation stage from lifetime experience and sleep consolidations."""
+        with self._lock:
+            if self.sleep_consolidation_cycles >= 3 or self.total_learning_steps >= 40:
+                return "MATURE"
+            if self.total_learning_steps >= 10 or self.sleep_consolidation_cycles >= 1:
+                return "CONDITIONED"
+            if self.age_cycles >= 30 or self.total_learning_steps >= 2:
+                return "EXPLORATORY"
+            return "NAIVE"
+
+    def get_developmental_eta(self) -> float:
+        """Juvenile flies exhibit higher plasticity that stabilizes as circuits mature."""
+        stage = self.get_developmental_stage()
+        return {
+            "NAIVE": 0.035,
+            "EXPLORATORY": 0.030,
+            "CONDITIONED": 0.022,
+            "MATURE": 0.015,
+        }.get(stage, 0.025)
+
+    def tick_age(self, steps: int = 1):
+        with self._lock:
+            self.age_cycles += int(max(0, steps))
+
+    def consolidate_during_sleep(self, brain_engine: Optional[Any] = None) -> Dict[str, Any]:
+        """Replay salient episodes and run synaptic homeostasis during ASLEEP consolidation."""
+        with self._lock:
+            summary = self.episodic_memory.consolidate()
+            self.sleep_consolidation_cycles += 1
+            if brain_engine is not None and hasattr(brain_engine, "apply_three_factor_plasticity"):
+                # Net valence replay + Synaptic Homeostasis (SHY) renormalization
+                recent = self.episodic_memory.episodes[-15:]
+                net_rew = sum(float(ep.get("reward", 0.0)) for ep in recent)
+                replay_da = float(np.clip(net_rew / max(1, len(recent)), -1.5, 1.5))
+                brain_engine.apply_three_factor_plasticity(
+                    dopamine_signal=replay_da,
+                    eta=self.get_developmental_eta() * 0.5,
+                    decay=0.005,
+                )
+            summary["sleep_consolidation_cycles"] = self.sleep_consolidation_cycles
+            summary["developmental_stage"] = self.get_developmental_stage()
+            return summary
 
     def reset_learning(self, weights_only: bool = False):
         """Reset learned parameters to pristine factory baseline."""
@@ -278,6 +324,8 @@ class ConnectomeLearner:
             if not weights_only:
                 self.total_learning_steps = 0
                 self.cumulative_reward = 0.0
+                self.age_cycles = 0
+                self.sleep_consolidation_cycles = 0
                 self.episodic_memory = EpisodicMemory()
                 self.in_encounter = False
                 self._in_critical_latch = False
@@ -512,6 +560,9 @@ class ConnectomeLearner:
                 "speed_factor": self.speed_factor,
                 "total_learning_steps": self.total_learning_steps,
                 "cumulative_reward": self.cumulative_reward,
+                "age_cycles": self.age_cycles,
+                "sleep_consolidation_cycles": self.sleep_consolidation_cycles,
+                "developmental_stage": self.get_developmental_stage(),
                 "last_update_delta": dict(self.last_update_delta),
                 "episodes": self.episodic_memory.to_dict(),
             }
@@ -524,6 +575,8 @@ class ConnectomeLearner:
             self.speed_factor = float(data.get("speed_factor", 1.0))
             self.total_learning_steps = int(data.get("total_learning_steps", 0))
             self.cumulative_reward = float(data.get("cumulative_reward", 0.0))
+            self.age_cycles = int(data.get("age_cycles", 0))
+            self.sleep_consolidation_cycles = int(data.get("sleep_consolidation_cycles", 0))
             self.last_update_delta = dict(data.get("last_update_delta", {}))
             if "episodes" in data:
                 self.episodic_memory.load_dict(data["episodes"])

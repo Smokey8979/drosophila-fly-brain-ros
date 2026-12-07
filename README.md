@@ -5,7 +5,7 @@
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.x%20CPU%20LIF-EE4C2C.svg?logo=pytorch)](https://pytorch.org/)
 [![FlyWire Connectome](https://img.shields.io/badge/FlyWire-v783%20(138%2C639%20Neurons)-4CAF50.svg)](https://flywire.ai/)
-[![Tests](https://img.shields.io/badge/Tests-153%2F153%20Passing-brightgreen.svg)](file:///test/)
+[![Tests](https://img.shields.io/badge/Tests-158%2F158%20Passing-brightgreen.svg)](file:///test/)
 [![License](https://img.shields.io/badge/License-GPL--2.0--or--later-blue.svg)](LICENSE)
 
 An embodied, biologically authentic cyber-physical robotics platform integrating the complete whole-brain connectome of the adult fruit fly (*Drosophila melanogaster*, FlyWire v783 with **138,639 neurons** and **~5,000,000 synaptic connections**) into a closed-loop autonomous navigation and learning controller for differential / 4-wheel mobile robots.
@@ -134,7 +134,7 @@ fly_brain_ros/
 │   ├── closed_loop_agent.py          # Embodied agent coupling brain engine, synapses, and arena
 │   ├── visual_circuit.py             # Optic lobe motion detector (Elementary Motion Detectors)
 │   └── plasticity.py                 # Dopaminergic synaptic weight modulation
-├── test/                             # Comprehensive test suite (153 unit & integration tests)
+├── test/                             # Comprehensive test suite (158 unit & integration tests)
 │   ├── test_3d_connectome_viewer_telemetry.py         # WebGL 3D point cloud & FlyWire ID inspection
 │   ├── test_checkpoint_authoritative_verification.py  # SHA-256 hash & schema 2.x persistence
 │   ├── test_decoder.py                                # Motor decoding (P9, DNa, MDN kinematics)
@@ -335,7 +335,7 @@ Every key sensory, interneuron, and motor driver in this controller maps to auth
 
 ## Automated Verification & Test Suite
 
-The repository contains **153 automated unit and integration tests** verifying all sub-components:
+The repository contains **158 automated unit and integration tests** verifying all sub-components:
 
 ```bash
 cd ~/robo_fly_ros_ws/src/fly_brain_ros
@@ -362,9 +362,9 @@ python3 -m pytest -p no:anyio test/
 | `test_encoder.py` | 4 | LiDAR range to LC4/P9 Poisson conversion and spatial binning |
 | `test_decoder.py` | 4 | P9 linear gain, DNa turning gain, and MDN reverse walking kinematics |
 | `test_sleep_wake_lifecycle.py` | 4 | Supervisor state machine transitions (AWAKE -> SLEEP -> WAKE) |
-| `test_system_improvements.py` | 11 | Whole-brain arousal, zero-pickle NPZ state, multimodal encoding, W1-W6 UI |
+| `test_system_improvements.py` | 16 | Whole-brain arousal, zero-pickle NPZ state, camera "second eyes", STDP, W7/W8 UI |
 | `test_end_to_end.py` | 1 | Complete closed-loop step (LiDAR -> Encoder -> Brain -> Decoder -> Chassis) |
-| **Total** | **153** | **100% Passed (0 Failures, 0 Errors)** |
+| **Total** | **158** | **100% Passed (0 Failures, 0 Errors)** |
 
 ---
 

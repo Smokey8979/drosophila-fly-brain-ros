@@ -338,6 +338,71 @@
         <div class="lc-row">Initialized lifecycle telemetry monitor.</div>
       </div>
     </section>
+
+    <!-- WINDOW 7: FLY'S-EYE CAMERA & OPTIC LOBE ("SECOND EYES") -->
+    <section class="card win-fly-eye" aria-label="Window 7 Fly Eye Camera and Optic Lobe">
+      <div class="card-header">
+        <div class="card-title">
+          <span class="win-index">W7</span>
+          <span>Fly&rsquo;s-Eye Vision &amp; Optic Lobe</span>
+        </div>
+        <span class="card-meta" id="flyEyeCueBadge">CUE: NONE</span>
+      </div>
+
+      <div class="fly-eye-split">
+        <div class="fly-eye-feed-wrap">
+          <img id="flyEyeImg" alt="Forward Compound-Eye RGB Feed" style="display:none; width:100%; height:100%; object-fit:cover; border-radius:4px;">
+          <canvas id="flyEyeCanvas" aria-label="Ommatidial Panorama Overlay"></canvas>
+          <div class="fly-eye-caption" id="flyEyeCaption">270&deg; Ommatidia / Optical Flow</div>
+        </div>
+        <div class="fly-eye-compass-wrap">
+          <canvas id="cxCompassCanvas" width="130" height="130" aria-label="Central Complex E-PG Compass"></canvas>
+          <div class="kv-label" style="margin-top:4px;">CX Heading: <strong id="cxHeadingVal">90.0&deg;</strong></div>
+        </div>
+      </div>
+
+      <div class="lidar-strip" style="margin-top:8px;">
+        <div class="lidar-cell"><span>LC4 L</span><strong id="valLc4Left">0.0</strong></div>
+        <div class="lidar-cell"><span>LC4 R</span><strong id="valLc4Right">0.0</strong></div>
+        <div class="lidar-cell"><span>Flow</span><strong id="valOpticFlow">0.00</strong></div>
+        <div class="lidar-cell"><span>Green/Red</span><strong id="valColorBias">0/0</strong></div>
+      </div>
+    </section>
+
+    <!-- WINDOW 8: SYNAPTIC PLASTICITY & DEVELOPMENTAL GROWTH -->
+    <section class="card win-plasticity" aria-label="Window 8 Synaptic Plasticity and Growth">
+      <div class="card-header">
+        <div class="card-title">
+          <span class="win-index">W8</span>
+          <span>Synaptic Plasticity &amp; Growth</span>
+        </div>
+        <span class="badge badge-ready" id="badgeDevStage">NAIVE</span>
+      </div>
+
+      <div class="lifecycle-kv-grid">
+        <div class="kv-card">
+          <div class="kv-label">Age Cycles</div>
+          <div class="kv-val" id="valAgeCycles">0</div>
+        </div>
+        <div class="kv-card">
+          <div class="kv-label">Plastic Edges</div>
+          <div class="kv-val" id="valPlasticEdges">0</div>
+        </div>
+        <div class="kv-card">
+          <div class="kv-label">Mean Gain</div>
+          <div class="kv-val" id="valMeanSynGain">1.000x</div>
+        </div>
+      </div>
+
+      <canvas id="plasticityHistCanvas" aria-label="Synaptic Weight Gain Histogram"></canvas>
+
+      <div class="lidar-strip" style="margin-top:8px;">
+        <div class="lidar-cell"><span>LTP (+)</span><strong id="valSynPotentiated" style="color:var(--sig-emerald);">0</strong></div>
+        <div class="lidar-cell"><span>LTD (-)</span><strong id="valSynDepressed" style="color:var(--sig-rose);">0</strong></div>
+        <div class="lidar-cell"><span>MB App</span><strong id="valMbApp">0.50</strong></div>
+        <div class="lidar-cell"><span>MB Av</span><strong id="valMbAv">0.50</strong></div>
+      </div>
+    </section>
   </main>
 
   <script src="/static/dashboard.js"></script>

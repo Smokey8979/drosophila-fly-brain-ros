@@ -798,6 +798,7 @@ async function fetchState() {
     recordTimelineSample(latestState);
     drawArena(latestState);
     drawTimeline();
+    renderOpticAndPlasticity(latestState);
   } catch (err) {
     console.warn("Telemetry fetch error:", err);
   }
@@ -1374,6 +1375,148 @@ function drawTimeline() {
   plot(p => p.brainSpikes, "#a78bfa", 2000.0, 0.0);
 
   timeCtx.restore();
+}
+
+// ---------------------------------------------------------------------------
+// Window 7 (Fly's-Eye & Optic Lobe) & Window 8 (Plasticity & Growth)
+// ---------------------------------------------------------------------------
+let _lastCamFetchMs = 0;
+
+function renderOpticAndPlasticity(st) {
+  if (!st) return;
+  const ol = st.optic_lobe || {};
+  const pl = st.plasticity_dev || {};
+
+  // W7: Camera feed vs Ommatidial panorama fallback
+  setElText("flyEyeCueBadge", `CUE: ${ol.dominant_cue || "NONE"}`);
+  setElText("valLc4Left", Number(ol.lc4_left ?? 0).toFixed(1));
+  setElText("valLc4Right", Number(ol.lc4_right ?? 0).toFixed(1));
+  setElText("valOpticFlow", Number(ol.flow_rotational ?? 0).toFixed(2));
+  const gTot = Number(ol.green_left ?? 0) + Number(ol.green_right ?? 0);
+  const rTot = Number(ol.red_left ?? 0) + Number(ol.red_right ?? 0);
+  setElText("valColorBias", `${gTot.toFixed(1)}/${rTot.toFixed(1)}`);
+
+  const imgEl = document.getElementById("flyEyeImg");
+  const eyeCanvas = document.getElementById("flyEyeCanvas");
+  if (ol.has_camera && imgEl && eyeCanvas) {
+    imgEl.style.display = "block";
+    eyeCanvas.style.display = "none";
+    const nowMs = Date.now();
+    if (nowMs - _lastCamFetchMs > 180) {
+      _lastCamFetchMs = nowMs;
+      imgEl.src = "/api/camera/fly_eye.jpg?t=" + nowMs;
+    }
+    setElText("flyEyeCaption", `RGB Camera + Flow (${ol.width || 160}x${ol.height || 120})`);
+  } else if (eyeCanvas) {
+    if (imgEl) imgEl.style.display = "none";
+    eyeCanvas.style.display = "block";
+    drawOmmatidiaPanorama(eyeCanvas, ol.ommatidia_loom || []);
+    setElText("flyEyeCaption", "270\u00b0 Ommatidia / LiDAR Panorama");
+  }
+
+  const compass = ol.compass || {};
+  const cxCanvas = document.getElementById("cxCompassCanvas");
+  if (cxCanvas) drawCxCompass(cxCanvas, compass.epg_rates || [], compass.internal_heading ?? st.theta ?? 1.571);
+  const deg = (((compass.internal_heading ?? st.theta ?? 1.571) * 180.0) / Math.PI).toFixed(1);
+  setElText("cxHeadingVal", `${deg}\u00b0`);
+
+  // W8: Plasticity & Developmental Stage
+  const stage = pl.developmental_stage || "NAIVE";
+  const stageEl = document.getElementById("badgeDevStage");
+  if (stageEl) {
+    stageEl.textContent = stage;
+    stageEl.className = "badge " + (stage === "MATURE" ? "badge-awake" : (stage === "CONDITIONED" ? "badge-ready" : "badge-warn"));
+  }
+  setElText("valAgeCycles", pl.age_cycles ?? st.step ?? 0);
+  setElText("valPlasticEdges", pl.num_plastic_synapses ?? 0);
+  setElText("valMeanSynGain", `${Number(pl.mean_gain ?? 1.0).toFixed(3)}x`);
+  setElText("valSynPotentiated", pl.potentiated_count ?? 0);
+  setElText("valSynDepressed", pl.depressed_count ?? 0);
+  setElText("valMbApp", Number(pl.mb_mean_w_app ?? 0.5).toFixed(2));
+  setElText("valMbAv", Number(pl.mb_mean_w_av ?? 0.5).toFixed(2));
+
+  const histCanvas = document.getElementById("plasticityHistCanvas");
+  if (histCanvas) drawPlasticityHistogram(histCanvas, pl.weight_histogram || []);
+}
+
+function drawOmmatidiaPanorama(canvas, loomArr) {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const w = canvas.clientWidth || 300;
+  const h = canvas.clientHeight || 155;
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  ctx.fillStyle = "#07090d";
+  ctx.fillRect(0, 0, w, h);
+  const n = Math.max(1, loomArr.length || 16);
+  const bw = w / n;
+  for (let i = 0; i < n; i++) {
+    const val = Math.max(0, Math.min(1, Number(loomArr[i] ?? 0)));
+    const barH = Math.max(4, val * (h - 24));
+    ctx.fillStyle = val > 0.6 ? "#fb7185" : (val > 0.25 ? "#f59e0b" : "#22d3ee");
+    ctx.fillRect(i * bw + 2, (h - barH) / 2, Math.max(2, bw - 4), barH);
+  }
+}
+
+function drawCxCompass(canvas, epgRates, headingRad) {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  const cx = w / 2;
+  const cy = h / 2;
+  const r = Math.min(cx, cy) - 10;
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.strokeStyle = "#232c3b";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.stroke();
+
+  for (let i = 0; i < 16; i++) {
+    const ang = (i / 16) * Math.PI * 2;
+    const rate = Math.max(0, Math.min(1, Number(epgRates[i] ?? 0) * 3.0));
+    const len = r * (0.35 + 0.55 * rate);
+    ctx.strokeStyle = rate > 0.35 ? "#f59e0b" : "#323f54";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + len * Math.cos(ang), cy - len * Math.sin(ang));
+    ctx.stroke();
+  }
+
+  ctx.strokeStyle = "#22d3ee";
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(cx + r * Math.cos(headingRad), cy - r * Math.sin(headingRad));
+  ctx.stroke();
+}
+
+function drawPlasticityHistogram(canvas, bins) {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const w = canvas.clientWidth || 300;
+  const h = canvas.clientHeight || 112;
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  ctx.fillStyle = "#07090d";
+  ctx.fillRect(0, 0, w, h);
+
+  const n = Math.max(1, bins.length || 16);
+  const maxV = Math.max(1, ...bins.map(v => Number(v || 0)));
+  const bw = w / n;
+  for (let i = 0; i < n; i++) {
+    const v = Number(bins[i] || 0);
+    const bh = Math.max(2, (v / maxV) * (h - 18));
+    ctx.fillStyle = i > 7 ? "#34d399" : (i < 5 ? "#fb7185" : "#60a5fa");
+    ctx.fillRect(i * bw + 2, h - bh - 6, Math.max(2, bw - 4), bh);
+  }
 }
 
 // Startup Bootstrap

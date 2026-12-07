@@ -29,14 +29,18 @@ if str(pkg_root) not in sys.path:
 from fly_brain_ros.brain_engine import FlyBrainEngine
 from fly_brain_ros.sensory_encoder import SensoryEncoder
 from fly_brain_ros.neuron_metadata import (
+    APPETITIVE_PAM_PATHWAY,
     BIOLOGICAL_METADATA,
     LC4_ALL_LEFT_EXTRA,
     JO_MECHANOSENSORY_ALL,
     SUGAR_GRNS_ALL,
+    VISUAL_APPROACH_PREMOTOR_LEFT,
+    VISUAL_MOTION_UPSTREAM_RIGHT,
     P9_LEFT,
     DNA01_LEFT,
     MDN_1,
 )
+from fly_brain_ros.vision_processor import CompoundEyeVisionProcessor
 from fly_brain_ros.learning_subsystem import ConnectomeLearner
 from fly_brain_ros.lifecycle_supervisor import SimulationLifecycleSupervisor
 from fly_brain_ros.mock_chassis import MockFourWheelChassis
@@ -260,6 +264,97 @@ class TestLifecycleAndWebPanel(unittest.TestCase):
             self.assertEqual(len(st["subnetwork"].get("neuropil_spikes", {})), 7)
         finally:
             web_server.sim.is_asleep = was_asleep
+
+
+class TestSecondEyesAndSynapticGrowth(unittest.TestCase):
+    """Validates RGB camera vision, optical flow, 3-factor STDP, growth, and W7/W8."""
+
+    def test_01_vision_processor_hsv_and_optical_flow(self):
+        proc = CompoundEyeVisionProcessor()
+        f1 = np.zeros((120, 160, 3), dtype=np.uint8)
+        f1[20:100, 15:55, 1] = 230  # Bright green beacon on left hemifield
+        feat1 = proc.process_rgb_frame(f1)
+        self.assertTrue(feat1["has_camera"])
+        self.assertGreater(feat1["green_left"], 0.3)
+        self.assertGreater(feat1["green_azimuth_rad"], 0.2)
+        self.assertEqual(feat1["dominant_cue"], "SUGAR_BEACON")
+
+        f2 = np.zeros((120, 160, 3), dtype=np.uint8)
+        f2[20:100, 5:45, 1] = 230   # Beacon shifts leftwards (expansion/motion)
+        feat2 = proc.process_rgb_frame(f2)
+        self.assertEqual(len(feat2["ommatidia_loom"]), 16)
+        jpeg = proc.get_latest_jpeg()
+        if jpeg is not None:
+            self.assertTrue(jpeg.startswith(b"\xff\xd8"))
+
+    def test_02_sensory_encoder_fuses_camera_features(self):
+        encoder = SensoryEncoder()
+        rates = encoder.encode_multimodal(
+            d_left=2.5,
+            d_right=2.5,
+            d_front=2.5,
+            visual_features={"green_left": 0.9, "flow_expansion_right": 0.8},
+        )
+        self.assertGreater(rates[APPETITIVE_PAM_PATHWAY[0]], 40.0)
+        self.assertGreater(rates[VISUAL_APPROACH_PREMOTOR_LEFT[0]], 50.0)
+        self.assertGreater(rates[VISUAL_MOTION_UPSTREAM_RIGHT[0]], 50.0)
+
+    def test_03_brain_engine_real_3factor_stdp_and_checkpoint_roundtrip(self):
+        comp, conn, cache = _resolve_connectome_data()
+        eng = FlyBrainEngine(comp, conn, cache_dir=cache, dt_ms=0.1, device="cpu")
+        eng.initialize(
+            exc_flywire_ids=list(SUGAR_GRNS_ALL) + list(APPETITIVE_PAM_PATHWAY) + list(LC4_ALL_LEFT_EXTRA[:4]),
+            enable_arousal=True,
+        )
+        eng.set_rates_by_id({nid: 250.0 for nid in (SUGAR_GRNS_ALL + APPETITIVE_PAM_PATHWAY)})
+        for _ in range(5):
+            eng.step(num_steps=20)
+            stats = eng.apply_three_factor_plasticity(dopamine_signal=1.5, eta=0.06, decay=0.0)
+        self.assertGreater(stats["num_plastic_synapses"], 200)
+        self.assertGreater(stats["potentiated_count"] + stats["depressed_count"], 0)
+        saved = eng.save_dynamic_state()
+
+        # Reset weights back to baseline and verify checkpoint restores diverged synaptic gains
+        eng.outgoing_weights.values()[eng._plastic_out_pos] = eng._plastic_w0.clone()
+        eng.weights.values()[eng._plastic_in_pos] = eng._plastic_w0.clone()
+        eng.restore_dynamic_state(saved)
+        restored_stats = eng.get_plasticity_stats()
+        self.assertAlmostEqual(restored_stats["mean_gain"], stats["mean_gain"], places=2)
+
+    def test_04_learner_developmental_maturation_and_sleep_replay(self):
+        learner = ConnectomeLearner()
+        self.assertEqual(learner.get_developmental_stage(), "NAIVE")
+        learner.tick_age(35)
+        self.assertEqual(learner.get_developmental_stage(), "EXPLORATORY")
+        learner.apply_feedback(1.0, "Found green beacon")
+        learner.consolidate_during_sleep()
+        self.assertEqual(learner.get_developmental_stage(), "CONDITIONED")
+        learner.consolidate_during_sleep()
+        learner.consolidate_during_sleep()
+        self.assertEqual(learner.get_developmental_stage(), "MATURE")
+
+        blob = learner.to_dict()
+        reloaded = ConnectomeLearner()
+        reloaded.load_dict(blob)
+        self.assertEqual(reloaded.age_cycles, 35)
+        self.assertEqual(reloaded.sleep_consolidation_cycles, 3)
+        self.assertEqual(reloaded.get_developmental_stage(), "MATURE")
+
+    def test_05_web_dashboard_serves_w7_w8_and_camera_endpoint(self):
+        from live_lab import web_server
+
+        client = web_server.app.test_client()
+        html = client.get("/").get_data(as_text=True)
+        self.assertIn("Fly&rsquo;s-Eye Vision", html)
+        self.assertIn("Synaptic Plasticity &amp; Growth", html)
+
+        st = client.get("/api/state").get_json()
+        self.assertIn("optic_lobe", st)
+        self.assertIn("plasticity_dev", st)
+        self.assertIn("developmental_stage", st["plasticity_dev"])
+
+        cam_resp = client.get("/api/camera/fly_eye.jpg")
+        self.assertIn(cam_resp.status_code, (200, 204))
 
 
 if __name__ == "__main__":
