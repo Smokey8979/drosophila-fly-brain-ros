@@ -63,7 +63,7 @@ def generate_launch_description():
 
     use_sim_time = LaunchConfiguration("use_sim_time", default="false")
     headless = LaunchConfiguration("headless", default="false")
-    world = LaunchConfiguration("world", default="learning_lab")
+    world = LaunchConfiguration("world", default="real_world")
     checkpoint_file = LaunchConfiguration(
         "checkpoint_file",
         default=default_checkpoint_file
@@ -71,8 +71,8 @@ def generate_launch_description():
 
     declare_world = DeclareLaunchArgument(
         "world",
-        default_value="learning_lab",
-        description="Gazebo world preset: 'learning_lab' or 'real_world'",
+        default_value="real_world",
+        description="Gazebo world preset: 'real_world' (default) or 'learning_lab'",
     )
 
     declare_use_sim_time = DeclareLaunchArgument(

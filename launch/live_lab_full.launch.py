@@ -73,12 +73,12 @@ def generate_launch_description():
     dashboard_port = LaunchConfiguration("dashboard_port", default="5000")
     start_asleep = LaunchConfiguration("start_asleep", default="false")
     checkpoint_file = LaunchConfiguration("checkpoint_file", default="")
-    world = LaunchConfiguration("world", default="learning_lab")
+    world = LaunchConfiguration("world", default="real_world")
 
     declare_world = DeclareLaunchArgument(
         "world",
-        default_value="learning_lab",
-        description="Gazebo world preset: 'learning_lab' or 'real_world'",
+        default_value="real_world",
+        description="Gazebo world preset: 'real_world' (default) or 'learning_lab'",
     )
 
     declare_use_sim_time = DeclareLaunchArgument(

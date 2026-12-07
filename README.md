@@ -216,10 +216,10 @@ To run without Gazebo 3D GUI client (ideal for servers or low CPU/GPU overhead):
 ./run.sh headless:=true
 ```
 
-To launch in the **Real-World Neighborhood** (houses, asphalt roads, crosswalk, trees, parked cars, sidewalks, streetlights, and walking people):
+`./run.sh` launches in the **Real-World Neighborhood** (`real_world_neighborhood.world` — houses, asphalt roads, crosswalk, trees, parked cars, sidewalks, streetlights, and walking people) by default. To switch to the enclosed 20m × 20m lab arena:
 
 ```bash
-./run.sh world:=real_world
+./run.sh world:=learning_lab
 ```
 
 ### Step 5: Open the Interactive Web Dashboard
